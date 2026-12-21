@@ -12,6 +12,17 @@ static void cp_scope_graph(const cp_track *p, const cp_row *r, const cp_op *o,
     int type = o->type, amount = o->amount;
     int base = cp_curve_y(amount*16);
     const mx_src *s=mx_get(p,o);
+    if (type==CP_ADD) {
+        char label[CP_ADD_TEXT];
+        cv_text(8,6,&AF_S,"LFO  EDIT OFFSETS",theme);
+        if (s) {
+            cv_text_r(232,6,&AF_S,mx_time(label,s->time),T_MID,T_BG);
+            cp_add_values(label,s->data,0,0);
+            cv_free_text(8,30,&AF_M,label,T_TEXT,T_BG,224);
+        } else cv_text(8,30,&AF_M,"BASE ONLY",T_TEXT);
+        cv_text(8,64,&AF_S,"C4 = 0    K2  BASE",T_MID);
+        return;
+    }
     unsigned span=s ? mx_ticks(s) : 3584, tick=live ? pfx_tick : 0;
     unsigned origin=tick-tick%span;
     if (s) pos=tick%span*224/span;
@@ -103,10 +114,10 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     static const char *const detail[] = {"ADD","REVERSE","PLY","FAST","SLOW","EARLY","LATE",
         "DROP","ITERATE","LOW PASS","HIGH PASS","OCTAVE +","OCTAVE -","REPEAT","ECHO","REVERB","FREEZE",
         "BIT CRUSH","DRIVE","TREMOLO","GAIN","GATE","GHOST","STUTTER","HARMONY","PAN","VOLUME",
-        "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE"};
+        "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD"};
     static const char *const param[] = {"","AMT","HITS","RATE","RATE","SHIFT","SHIFT",
         "DROP","STEPS","BASE","BASE","OCT","OCT","GRID","SEND","SEND","MIX",
-        "BITS","DRIVE","RATE","GAIN","LENGTH","SHIFT","CHANCE","SEMI","PAN","LEVEL","CENTS","DEPTH","BOOST","DEPTH","GAP","JITTER"};
+        "BITS","DRIVE","RATE","GAIN","LENGTH","SHIFT","CHANCE","SEMI","PAN","LEVEL","CENTS","DEPTH","BOOST","DEPTH","GAP","JITTER","BASE"};
     int n = cp_count(r), t = song.sel;
     const cp_op *o = &r->ops[cp.slot];
     int type=o->type,hz=cp_filter(type),pct=cp_percent(type);
@@ -131,7 +142,7 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     else for (int i = 0; i < 3; i++) {
         int j = cp.slot+i-1, x = 8+i*76;
         if (j < 0 || j >= CP_OPS || j > n) continue;
-        cv_text_in(x,35,72,&AF_S,j == n ? "+ ADD" : cp_op_name[r->ops[j].type],
+        cv_text_in(x,35,72,&AF_S,j == n ? "+ NEW" : cp_op_name[r->ops[j].type],
                    i == 1 ? theme : T_MID,T_BG);
         if (j < n && r->ops[j].bypass) cv_rect(x+10,43,52,1,T_MID);
         if (i == 1) cv_rect(x+6,53,60,2,theme);
@@ -151,7 +162,7 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     cv_rect(8,86,6,6,state ? T_MID : accent);
     cv_text(20,81,&AF_S,state ? state : "LIVE",state ? T_MID : accent);
     int val = hot>0 && !wave_hold ? values[hot] : values[1];
-    if (!wave_hold && hot<0 && o->sweep && !state) {
+    if (!wave_hold && hot<0 && o->sweep && !state && type!=CP_ADD) {
         int offset=mx_amount(&p->motion,o->sweep,o->amount*16,pfx_tick)-o->amount*16;
         if (hz) val=pfx_modulated(pfx_hz,o->amount,offset);
         else {
@@ -161,9 +172,9 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     }
     const char *unit = hot >= 2 && !wave_hold ? "bars" : hz ? "Hz" : pct ? "%" :
                        type == CP_EARLY || type == CP_LATE || type == CP_GHOST ? "/16" :
-                       type==CP_DETUNE ? "ct" : type>=CP_STRUM ? "ms" : type == CP_CRUSH ? "bits" : type == CP_TREM ? "/bar" : type == CP_HARM ? "st" : "";
+                       type==CP_DETUNE ? "ct" : type==CP_ADD ? (hm_mode(t)>=HM_SCALE ? "deg" : "st") : type>=CP_STRUM ? "ms" : type == CP_CRUSH ? "bits" : type == CP_TREM ? "/bar" : type == CP_HARM ? "st" : "";
     fmt_int(b,val);
-    if ((hot == 0 && !wave_hold) || (!val && !cp_motion(type))) cv_text_r(232,67,&AF_M,cp_op_name[type],accent,T_BG);
+    if ((hot == 0 && !wave_hold) || (!val && !cp_motion(type) && type!=CP_ADD)) cv_text_r(232,67,&AF_M,cp_op_name[type],accent,T_BG);
     else {
         cv_text_r(hz && (wave_hold || hot < 2) ? 211 : *unit ? 198 : 232,60,&AF_L,b,accent,T_BG);
         cv_text_r(232,72,&AF_S,unit,T_MID,T_BG);
@@ -187,7 +198,7 @@ static void cp_scope(const cp_track *p, const cp_row *r)
         cp_knob(3,"TIME",mod->shape==MX_NOTE ? "HIT" : mx_time(b,mod->time),0);
     } else for (int k = 0; k < 4; k++) {
         cp_knob(k,labels[k],k == 0 ? cp_op_name[type] : k == 2 && o->every == 1 ? "ALL" :
-                !values[k] && !cp_motion(type) ? "-" : 0,values[k]);
+                !values[k] && !cp_motion(type) && type!=CP_ADD ? "-" : 0,values[k]);
     }
     cv_blit(0,190);
 }
@@ -198,16 +209,17 @@ static void mx_draw(const cp_track *p,const cp_op *o,const mx_src *s)
     const uint8_t *d=s->data;
     int g=mx_group(s), n=mx_count(d[g]), at=mx_ui.at[mx_ui.depth];
     int i=mx_child(d,g,at),v=at<n ? d[i] : -1;
-    const char *tag=v<0 ? "+" : v==MX_BASE ? "BASE" : v>=MX_SPLIT ? mx_modes[(v-MX_SPLIT)/16] : 0;
+    int add=o->type==CP_ADD;
+    const char *tag=v<0 ? "+" : v==MX_BASE ? add ? "0" : "BASE" : v>=MX_SPLIT ? mx_modes[(v-MX_SPLIT)/16] : 0;
     int value=mx_display(o->type,tag ? o->amount : v);
     cv_begin(240,90,T_BG);
-    cp_head(p,"VALUES");
+    cp_head(p,add ? "OFFSETS" : "VALUES");
     cv_text(8,36,&AF_M,cp_op_name[o->type],T_THEME);
-    cv_text(62,36,&AF_M,mx_ui.depth ? mx_modes[(d[g]-MX_SPLIT)/16] : "PAT",T_TEXT);
+    cv_text(62,36,&AF_M,mx_ui.depth ? mx_modes[(d[g]-MX_SPLIT)/16] : add ? "ALT" : "PAT",T_TEXT);
     fmt_int(b,value);
     cv_text_r(232,32,&AF_L,tag ? tag : b,T_ACCENT,T_BG);
     cv_free_text(8,68,&AF_S,*cp_message() ? cp_message() :
-        mx_ui.depth ? "ENV  MODE    LFO  IN    FX  BACK" : "KEYS  WRITE    LFO  GROUP    FX  BACK",T_MID,T_BG,224);
+        mx_ui.depth ? "ENV  MODE    LFO  IN    FX  BACK" : add ? "C4 = 0    LFO  GROUP    FX  BACK" : "KEYS  WRITE    LFO  GROUP    FX  BACK",T_MID,T_BG,224);
     cv_blit(0,0);
     cv_begin(240,100,T_BG);
     int j=g+1;
@@ -219,15 +231,26 @@ static void mx_draw(const cp_track *p,const cp_op *o,const mx_src *s)
             cv_rect(x+w/2-3,36,7,1,color);
             cv_rect(x+w/2,33,1,7,color);
         } else {
-            int a=d[j], level=a>=MX_BASE ? o->amount : a;
-            int h=2+level*56/cp_max[o->type];
-            cv_rect(x,71-h,w,h,a==MX_BASE ? T_DIM : color);
-            if (a>=MX_SPLIT) cv_text_in(x,1,w,&AF_S,a>=MX_PICK ? "?" : a>=MX_ALT ? "<" : "[",color,T_BG);
+            if (add) {
+                char num[CP_ADD_TEXT];
+                cp_add_values(num,d,j,0);
+                /* A dense row can be narrower than a signed value. The
+                 * header always shows the selected value or group mode. */
+                if (text_w(&AF_S,num)>w)
+                    str_cpy(num,d[j]>=MX_PICK ? "?" : d[j]>=MX_ALT ? "<" :
+                            d[j]>=MX_SPLIT ? "[" : d[j]<CP_ZERO ? "-" : "+",2);
+                cv_text_in(x,30,w,&AF_S,num,color,T_SURF);
+            } else {
+                int a=d[j], level=a>=MX_BASE ? o->amount : a;
+                int h=2+level*56/cp_max[o->type];
+                cv_rect(x,71-h,w,h,a==MX_BASE ? T_DIM : color);
+                if (a>=MX_SPLIT) cv_text_in(x,1,w,&AF_S,a>=MX_PICK ? "?" : a>=MX_ALT ? "<" : "[",color,T_BG);
+            }
             j=mx_skip(d,j);
         }
         if (k==at) cv_rect(x,76,w,3,T_ACCENT);
     }
-    cv_text(8,82,&AF_S,"REC  BASE     EDIT  DELETE",T_MID);
+    cv_text(8,82,&AF_S,add ? "REC  ZERO    EDIT  DELETE" : "REC  BASE     EDIT  DELETE",T_MID);
     cp_ratio(b,s->size,MX_CAP);
     cv_text_r(232,82,&AF_S,b,T_DIM,T_BG);
     cv_blit(0,90);
@@ -235,6 +258,6 @@ static void mx_draw(const cp_track *p,const cp_op *o,const mx_src *s)
     cp_knob(0,cp_filter(o->type) ? "Hz" : "VALUE",tag,value);
     cp_knob(1,"COARSE","x8",0);
     cp_knob(2,"STEP",at==n ? "+" : 0,at+1);
-    cp_knob(3,"TIME",mx_time(b,s->time),0);
+    cp_knob(3,add ? "PER STEP" : "TIME",mx_time(b,s->time),0);
     cv_blit(0,190);
 }

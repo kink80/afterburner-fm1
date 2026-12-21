@@ -64,6 +64,7 @@ static void cp_sub_edit(cp_row *r,int drum,uint32_t keys,int sel,int preset,cons
         if (*at==len) (*at)--;
         for (int i=*at;i+1<len;i++) g->cells[i]=g->cells[i+1];
         if (--g->len==1) {
+            if (parent->weight) g->cells[0].weight=parent->weight;
             *parent=g->cells[0];
             zoom.mode=parent->group ? bank->data[parent->group-1].mode : 0;
             zoom.first=1;
@@ -87,7 +88,8 @@ static void cp_sub_edit(cp_row *r,int drum,uint32_t keys,int sel,int preset,cons
     if (!g && pos) {
         g=&bank->data[bank->used];
         g->cells[0]=*parent;
-        *parent=(cp_cell){.group=++bank->used};
+        *parent=(cp_cell){.group=++bank->used,.weight=g->cells[0].weight};
+        g->cells[0].weight=0;
         g->mode=zoom.mode;
     }
     if (g && pos>=len) g->len=pos+1;

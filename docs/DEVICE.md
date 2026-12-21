@@ -1,7 +1,7 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.1.0 uses the s19 project format. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.1.0-s19` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.2.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.2.0-s20` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
@@ -37,8 +37,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source zip**, **afterburner-0.1.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.1.0).
+Download the matching **source archive**, **afterburner-0.2.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.2.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -51,13 +51,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.1.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.2.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.1.0.fwsc
+python tools/fm1_install.py afterburner-0.2.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -92,7 +92,9 @@ out any new work and check the sizes of USR1–3.
 | K1–K4 in Notes | Pitch or drum hit, repeats, weight, probability |
 | K1–K4 in Euclid | Hits, steps, rotation, rate |
 | ENV in Rhythm | Cycle through generators |
-| REC in a generator | Print the generated loop to Notes |
+| LFO in Rhythm | Open STRUCT, then toggle its bypass |
+| REC in a generator | Print the loop to Notes. In STRUCT, reset the grid |
+| First black key in melodic FX | Insert ADD. Tap LFO to edit its offsets |
 | SAVE | Tap for project save, hold to undo one pattern edit |
 | HOME | Leave the composer |
 
@@ -106,8 +108,11 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s19 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s20 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
+
+Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
+or ADD. Earlier versions may open these patterns as read-only code.
 
 To fit all six instruments, hardware delay is capped at about 500 ms
 (previously 743 ms). The legacy slicer buffer is 23 ms per part
@@ -296,7 +301,8 @@ step in every mode. Select the group in Notes to read its pitches below the grid
 | STACK | `[12,7]` | Play both at once. Use a polyphonic voice to hear both |
 
 Opening a single note keeps it and queues the next key for the second
-position. In an existing group, **SELECT** picks a note to replace or
+position. Turn **K3** on the closed group to weight the entire step.
+Inside the group, K3 weights the selected member. In an existing group, **SELECT** picks a note to replace or
 the **+** to append. Use **REC** for a rest, **EDIT** to remove a member,
 and K1–K4 for pitch or hit, repeat, weight and chance. On drums, a white key
 enters a hit of the selected drum. Black keys still select lanes.
@@ -439,7 +445,7 @@ another edit or switching tracks or lanes.
 ### Rhythm generators
 
 Start with notes in **ARP**, then tap **SEQ**. Tap **ENV** to move through Euclid,
-T-GATE, RGEN, PGEN and TRANCE ARP. Drum lanes skip TRANCE ARP. On a blank
+T-GATE, RGEN, PGEN, TRANCE ARP and STRUCT. Drum lanes skip TRANCE ARP. On a blank
 drum lane, ENV supplies one hit to get you started. Each mode opens at its
 defaults. Returning to Euclid brings back its previous settings.
 
@@ -449,6 +455,7 @@ defaults. Returning to Euclid brings back its previous settings.
 | RGEN | Density | Seed | 1–32 steps | Gate % |
 | PGEN | Density | Seed | Style | Gate % |
 | TRANCE ARP | Direction | Reset after 1–16 hits or free | Rhythm | Gate % |
+| STRUCT | Grid preset | Rotate | Steps per bar, 1–16 | Gate % |
 
 **T-GATE** chops the source into pulses. **RGEN** advances to the next source
 cell per hit and holds simple notes until the next hit for up to eight grid
@@ -463,12 +470,27 @@ It plays 16 hits per bar and realigns after five bars. DOWN reverses the order,
 BOUNCE travels both ways and MIX chooses a repeatable rearrangement.
 Other rhythms restart each loop. K2 can restart the sequence earlier.
 
-All four tools keep your source cells editable in ARP. SELECT adjusts bars.
+These four generators keep your source cells editable in ARP. SELECT adjusts bars.
 Rhythm assignments on HOME follow the four controls of the current mode.
 Press **REC** in a generator to print the result to ordinary editable steps.
 Printing a free arp includes the full phase cycle. Printing requires simple
 cells and enough project space. A short gate uses one FX slot. Hold **SAVE**
 to undo the last change. Saving the project also works without printing.
+
+### Independent gate rhythm
+
+From Notes, tap **SEQ**, then **LFO** to select STRUCT. It starts with
+the SWITCH rhythm. Each lit white key starts a note using the melody's
+pitch at that instant. Its length is the distance to the next hit or bar
+line, scaled by **K4**. A leading gap stays silent. The grid repeats each
+bar, even when **SELECT** stretches the source melody across several bars.
+
+- Tap **white keys 1–16** to toggle hits. In a kit, black keys pick a lane.
+- **K1** loads SWITCH, FULL, EVEN, OFFBT, 3-3-2 or EMPTY. **K2** rotates the
+  grid and **K3** sets its length. **K4** sets gate length from 10% to 100%.
+- Tap **LFO** again to bypass or restore the grid. **REC** resets the hits
+  to the current preset. Changing presets or generators replaces the grid.
+  Hold **SAVE** immediately to undo an edit.
 
 ### Pattern FX
 
@@ -488,6 +510,50 @@ Hold SAVE for one undo. Save the project to keep the chain.
 | 5–8 | Early, late, drop, iterate |
 | 9–12 | Low-pass, high-pass, octave up, octave down |
 | 13–16 | Repeat on a regular grid, echo, reverb, freeze |
+
+#### ADD offsets
+
+On a melodic track, tap **FX** to open the stack, then press the **first
+black key** to insert ADD. **K2** sets a signed base from −48 to +48.
+In SCALE it moves by scale degrees. In ABS and ROOT it moves by semitones.
+In chord modes it shifts the tone index or inversion. ADD runs before
+chromatic octave and harmony effects. Multiple ADD effects can be stacked.
+
+1. Tap **LFO** on ADD to open Offsets. The fifth white key is always zero.
+   Each key to its right adds one and each key to its left subtracts one.
+2. **SELECT** or **K3** moves the cursor. **K1** adjusts one offset,
+   **K2** jumps by eight, and **K4** sets the time per outer step, from
+   eight steps per bar to 64 bars per step. **REC** writes zero.
+   **EDIT** deletes the selected offset.
+3. On an offset, **LFO** opens a group. **ENV** cycles SPLIT, ALT and
+   PICK. A nested ALT advances on each visit to its parent. **FX** goes
+   back one level. In the stack, K2 shifts the base and keeps the
+   written offsets intact. **REC** bypasses the whole ADD effect.
+
+A pattern uses one of the six modulation slots on the part. Each melody
+onset samples the current offset. To retrigger a held note as the offset
+changes, add hits in STRUCT.
+
+#### Build the SWITCH lead
+
+Start with one G minor chord in Harmony, a blank melodic track set to
+**SCALE**, part octave **−1**, and input octave **0**. Count white (W)
+and black (B) keys separately from the left. Open Notes with **ARP**.
+
+| Step | Keys and buttons | Result |
+| --- | --- | --- |
+| 1 | W5, then set K3 to 2 | `0@2` |
+| 2 | W1, LFO, ENV, W2, LFO, B3, ARP twice, then set K3 to 3 | `<-7 [-5 -2]>@3` |
+| 3 | W5, LFO, ENV, W3, W6, B4, ARP, then set K3 to 3 | `<0 -3 2 1>@3` |
+
+1. Tap **SEQ → LFO**. Keep **SWITCH**, rotation 0, 16 steps, gate 70%
+   and **AUTO 1**. This already sets the gate length.
+2. Tap **FX → B1**. Set **K2** to **7**. Tap **LFO** and play
+   **W8, W7, W5, W5**. Leave K4 at one bar per step.
+3. Turn **SELECT** one click left from +. Tap **LFO → ENV → W6**,
+   then **FX twice**. Check for `<5 4 0 <0 2>>` in ADD.
+4. Press **PLAY** if stopped. The fourth offset alternates between 0 and
+   2, giving two different endings over eight bars.
 
 #### More FX
 

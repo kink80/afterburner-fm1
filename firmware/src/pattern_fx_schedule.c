@@ -21,7 +21,7 @@ static void pfx_stage(uint32_t t, const char *src, uint16_t ver)
             if (!n) break;
             for (int j = 0; j < n; j++) {
                 cp_op o = ops[j];
-                if (o.bypass || !(o.type>=CP_PAN || o.type == CP_LPF || o.type == CP_HPF || (o.type >= CP_ECHO && o.type <= CP_TREM))) continue;
+                if (o.bypass || o.type==CP_ADD || !(o.type>=CP_PAN || o.type == CP_LPF || o.type == CP_HPF || (o.type >= CP_ECHO && o.type <= CP_TREM))) continue;
                 if (o.type == CP_FREEZE && p->drum) continue;
                 p->op[lane][p->n[lane]++] = (pfx_tap){
                     pfx_code(o), (o.every-1)*16 + o.length-1, o.type==CP_DUCK ? o.source : o.sweep};

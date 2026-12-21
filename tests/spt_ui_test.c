@@ -628,7 +628,7 @@ static int more_effects(void)
                  !cp.more && !cp_count(&cp_get(0)->row[0]));
     for (int type = CP_CRUSH; type < CP_NOPS; type++) {
         press(B_ENV);
-        tap_key(white(type-CP_CRUSH));
+        tap_key(type==CP_ADD ? black(0) : white(type-CP_CRUSH));
         cp_row *r = cp_get(0)->row;
         bad += check(cp_op_name[type],!cp.more && cp_count(r)==1 && r->ops[0].type==type);
         int n = sp_query(&spt_part[0],(sp_time){0,1},(sp_time){1,1},ev,8,&err);
@@ -1415,6 +1415,99 @@ static int native_fx_audio(void)
 }
 
 
+/* A short panel score against the original eight-bar transcription.
+ * Compare the voiced scheduler events as well as the raw degrees. */
+static int structured_lead(void)
+{
+    int bad=0,ok=1,count=0;
+    home_with(NULL); stop_transport();
+    turn(EN_ALGO,-6);
+    harmony=(hm_song){.tonic=7,.n=1,.chord={{.quality=HQ_MIN,.bars=1}}};
+    harmony.link[0]=(hm_link){HM_SCALE,-1};
+    song.octave=0;
+    press(B_ARP);
+    tap_key(7); turn(EN_K3,1);                           /* 0@2 */
+    tap_key(0); press(B_LFO); press(B_ENV); tap_key(2);
+    press(B_LFO); tap_key(5); press(B_ARP); press(B_ARP);
+    turn(EN_K3,2);                                       /* <-7 [-5 -2]>@3 */
+    tap_key(7); press(B_LFO); press(B_ENV); tap_key(4); tap_key(9); tap_key(8);
+    press(B_ARP); turn(EN_K3,2);                         /* <0 -3 2 1>@3 */
+    bad+=check("three weighted steps keep nested alternatives",cp_get(0)->row[0].len==3 &&
+        has(spt_source(0),"60@2 < 53 [55 58]>@3 < 60 57 62 61>@3"));
+    press(B_SEQ); press(B_LFO);
+    bad+=check("STRUCT samples the original melody and holds between hits",
+        has(spt_source(0),".struct(\"1 1@2 1 1@2 1 1@3 1@2 1 1 1 1\").legato(.7)"));
+    press(B_FX); tap_key(black(0)); turn(EN_K2,7);
+    press(B_LFO); tap_key(12); tap_key(11); tap_key(7); tap_key(7);
+    turn(EN_SELECT,-1); press(B_LFO); press(B_ENV); tap_key(9);
+    press(B_FX); press(B_FX);
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0));
+    spt_clear(0);
+    bad+=check("ADD reloads with its own base, pattern and nested ALT",!load(0,saved) &&
+        !cp_get(0)->locked && cp_get(0)->row[0].ops[0].amount==CP_ZERO+7 &&
+        has(saved,".add(note(\"<12 11 7 <7 9>>\"))"));
+    static const int degrees[][4]={{12,5,5,12},{11,6,9,8},{7,0,0,9},{7,2,5,8},
+                                   {12,5,5,12},{11,6,9,8},{7,0,0,9},{9,4,7,10}};
+    static const int weight[]={1,2,0,1,2,0,1,3,0,0,2,0,1,1,1,1};
+    static const int minor[]={0,2,3,5,7,8,10};
+    for (int w=0;w<40*16;w++) {
+        int step=w%16,bar=w/16;
+        int d=degrees[bar%8][step<4 ? 0 : step<7 ? 1 : step<10 ? 2 : 3];
+        spt_fill(0,w,spt_ep);
+        const spt_slot *s=spt_published(0,w);
+        if (!s || s->n!=!!weight[step]) { ok=0; continue; }
+        if (!s->n) continue;
+        count++;
+        const spt_ev *e=s->ev;
+        ok &= e->note==55+12*(d/7)+minor[d%7] && e->bnum*16==step*e->bden &&
+              e->ec==bar && e->enm*160==(step*10+7*weight[step])*e->eden;
+    }
+    bad+=check("SWITCH G minor matches 440 pitches, starts and ends over 40 bars",ok && count==440);
+    turn(EN_K2,-10);
+    bad+=check("negative ADD base preserves relative offsets",has(spt_source(0),"<2 1 -3 <-3 -1>>"));
+    hold(B_SAVE);
+    bad+=check("undo restores the base without rewriting the offsets",!strcmp(saved,spt_source(0)));
+    press(B_REC);
+    bad+=check("ADD bypass leaves the rhythm intact",!has(spt_source(0),".add(") && has(spt_source(0),".struct("));
+    press(B_REC); press(B_LFO); turn(EN_K4,1); press(B_FX);
+    bad+=check("ADD has its own duration",has(spt_source(0),".slow(2)") && !cp_get(0)->locked);
+    turn(EN_K3,1);
+    bad+=check("ADD respects periodic FX windows",has(spt_source(0),".every(2,x=>x.add("));
+    press(B_SEQ); tap_key(white(0));
+    bad+=check("custom gate allows a leading rest",has(spt_source(0),".struct(\"~ 1@2"));
+    press(B_LFO);
+    bad+=check("bypass keeps custom gate and three editable steps",!has(spt_source(0),".struct(") &&
+        cp_get(0)->row[0].len==3 && cp_get(0)->row[0].gate_off);
+    press(B_LFO); press(B_REC); turn(EN_SELECT,2);
+    bad+=check("reset restores SWITCH and gate clock stays independent",has(spt_source(0),".slow(2).struct(\"1 1@2"));
+    turn(EN_K1,5);
+    sp_event ev[8]; sp_error err;
+    bad+=check("empty grid produces silence",!cp_get(0)->locked &&
+        sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err)==0);
+    tap_key(white(15)); turn(EN_K2,1);
+    bad+=check("rotation wraps the last hit to beat one",has(spt_source(0),".struct(\"1@16\")"));
+    turn(EN_K3,-15); turn(EN_K2,-1); tap_key(white(0));
+    bad+=check("one-step grid keeps source editable",!cp_get(0)->locked && cp_get(0)->row[0].len==3);
+    press(B_HOME); home_with(NULL); stop_transport();
+    turn(EN_ALGO,-6); harmony=(hm_song){0}; song.octave=0;
+    press(B_ARP); tap_key(7);
+    press(B_FX); tap_key(black(0)); turn(EN_K2,-5);
+    int n=sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err);
+    bad+=check("negative static ADD works without Harmony",n==1 && ev[0].note==55);
+    press(B_LFO); tap_key(7); tap_key(9); turn(EN_K4,-1); press(B_FX);
+    press(B_SEQ); press(B_LFO); turn(EN_K1,1); turn(EN_K3,-12);
+    n=sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err);
+    bad+=check("two offset steps per bar are sampled by four gates",n==4 &&
+        ev[0].note==55 && ev[1].note==55 && ev[2].note==57 && ev[3].note==57);
+    press(B_FX); tap_key(white(10)); tap_key(black(0)); turn(EN_K2,2);
+    n=sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err);
+    bad+=check("stacked ADD precedes chromatic octave shift",n==4 &&
+        ev[0].source_note==58 && ev[0].note==69 && ev[3].note==71);
+    press(B_HOME); clear_all(); harmony=(hm_song){0};
+    return bad;
+}
+
 static int clear_patterns(void)
 {
     int bad=0;
@@ -1492,6 +1585,7 @@ int main(void)
     bad += native_tools();
     bad += native_fx_audio();
     bad += clear_patterns();
+    bad += structured_lead();
     printf("%s\n", bad ? "SPT UI TEST FAILED" : "spt ui tests passed");
     return bad != 0;
 }

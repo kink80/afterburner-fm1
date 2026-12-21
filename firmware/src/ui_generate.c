@@ -1,22 +1,33 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Native rhythm tools. The generated mini notation is ordinary Strudel.
  * Only the panel needs the original cells and the generator parameters. */
-enum { GEN_OFF, GEN_GATE, GEN_RAND, GEN_PRESET, GEN_ARP, GEN_COUNT };
-static const char *const gen_names[]={"EUCLID","T-GATE","RGEN","PGEN","TRANCE ARP"};
+enum { GEN_OFF, GEN_GATE, GEN_RAND, GEN_PRESET, GEN_ARP, GEN_STRUCT, GEN_COUNT };
+static const char *const gen_names[]={"EUCLID","T-GATE","RGEN","PGEN","TRANCE ARP","STRUCT"};
 static const char *const gen_labels[][4]={
     {"HITS","DIVS","ROTATE","RATE"}, {"DENS","SEED","STEPS","GATE"},
     {"DENS","SEED","STEPS","GATE"}, {"DENS","SEED","STYLE","GATE"},
-    {"DIR","RESET","RHYTHM","GATE"}
+    {"DIR","RESET","RHYTHM","GATE"}, {"GRID","ROTATE","STEPS","GATE"}
 };
-static const uint8_t gen_lo[][4]={{0},{0,0,1,1},{0,0,1,1},{0,0,0,1},{0,0,0,1}};
-static const uint8_t gen_hi[][4]={{0},{100,99,32,10},{100,99,32,10},{100,99,5,10},{3,16,4,10}};
-static const uint8_t gen_start[][4]={{0},{65,1,16,7},{50,2,16,10},{50,0,0,8},{0,0,0,9}};
+static const uint8_t gen_lo[][4]={{0},{0,0,1,1},{0,0,1,1},{0,0,0,1},{0,0,0,1},{0,0,1,1}};
+static const uint8_t gen_hi[][4]={{0},{100,99,32,10},{100,99,32,10},{100,99,5,10},{3,16,4,10},{5,15,16,10}};
+static const uint8_t gen_start[][4]={{0},{65,1,16,7},{50,2,16,10},{50,0,0,8},{0,0,0,9},{0,0,16,7}};
+/* One bit per white key, low bit first. Only the rhythm is stored. */
+static const uint16_t gen_masks[]={0xf4db,0xffff,0x5555,0x4444,0x4949,0};
+static int gen_bit(const cp_row *r,int step)
+{
+    int n=r->knob[2];
+    return 1u<<((step+16*n-r->knob[1])%n);
+}
 static const char *gen_label(const cp_row *r,int k)
 {
     static const char *const styles[]={"TRANCE","HOUSE","TECH","BREAK","DUB","FUNK"};
     static const char *const direction[]={"UP","DOWN","BOUNCE","MIX"};
     static const char *const rhythm[]={"EVEN","GALLOP","OFF","SKIP","3-3-2"};
     int v=r->knob[k];
+    if (r->gen==GEN_STRUCT && !k) {
+        static const char *const grid[]={"SWITCH","FULL","EVEN","OFFBT","3-3-2","EMPTY"};
+        return r->mask==gen_masks[v] ? grid[v] : "CUSTOM";
+    }
     if (r->gen==GEN_PRESET && k==2) return styles[v];
     if (r->gen==GEN_ARP) {
         if (!k) return direction[v];
@@ -39,6 +50,7 @@ static int gen_hit(const cp_row *r,int i)
     static const uint16_t styles[]={0xdddd,0x4444,0x5151,0x4989,0x4104,0x2529};
     static const uint16_t rhythm[]={0xffff,0xbbbb,0x4444,0x7777,0x4949};
     const uint8_t *k=r->knob;
+    if (r->gen==GEN_STRUCT) return !!(r->mask&gen_bit(r,i));
     if (r->gen==GEN_ARP) return rhythm[k[2]]>>i&1;
     unsigned x=(k[1]*37u+i+1u)*0x9e3779b9u;
     x=(x^(x>>16))*0x85ebca6bu;
@@ -67,7 +79,27 @@ static int gen_index(const cp_row *r,int i)
 }
 static int gen_steps(const cp_row *r)
 {
-    return r->gen==GEN_GATE || r->gen==GEN_RAND ? r->knob[2] : 16;
+    return r->gen==GEN_GATE || r->gen==GEN_RAND || r->gen==GEN_STRUCT ? r->knob[2] : 16;
+}
+/* Each onset lasts to the next grid hit, or the end of the bar. A
+ * leading gap is a rest. Strudel samples the melody at each onset. */
+static void gen_structure(const cp_row *r)
+{
+    int steps=gen_steps(r);
+    cp_put(".struct(\"");
+    for (int i=0;i<steps;) {
+        if (i) cp_put(" ");
+        cp_put(gen_hit(r,i) ? "1" : "~");
+        int j=i+1;
+        while (j<steps && !gen_hit(r,j)) j++;
+        if (j>i+1) { cp_put("@"); cp_number(j-i); }
+        i=j;
+    }
+    cp_put("\")");
+    if (r->knob[3]!=10) {
+        cp_op gate={CP_GATE,r->knob[3],1,1,0,0};
+        cp_transform(&gate,0);
+    }
 }
 /* T-GATE slices sustained cells. RGEN stretches each hit up to the
  * next onset. PGEN and ARP advance one source cell per hit. */

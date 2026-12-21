@@ -217,7 +217,8 @@ static uint32_t cp_key(int j)
 static void cp_adjust(cp_cell *c,int drum,int preset,const int *k)
 {
     if (c->group) {
-        if (preset || k[0] || k[1] || k[2] || k[3]) cp_notice("LFO  OPEN GROUP");
+        c->weight=clamp(c->weight+k[2],0,7);
+        if (preset || k[0] || k[1] || k[3]) cp_notice("LFO  OPEN GROUP");
         return;
     }
     if (k[0]) {
@@ -281,7 +282,9 @@ static void cp_notes(cp_row *r, int drum, uint32_t keys, int sel, int preset, co
 static void cp_rhythm(cp_row *r, const int *k)
 {
     if (r->gen) {
+        int old=r->knob[0];
         for (int i=0;i<4;i++) cp_change(&r->knob[i],k[i],gen_lo[r->gen][i],gen_hi[r->gen][i]);
+        if (r->gen==GEN_STRUCT && old!=r->knob[0]) r->mask=gen_masks[r->knob[0]];
         return;
     }
     r->steps = clamp(r->steps + k[1], 1, CP_EUCLID_MAX);
@@ -332,7 +335,7 @@ static int gen_print(cp_row *r)
 #define CP_VISIBLE 7
 static int cp_allowed(int type, int drum)
 {
-    return !drum || (type != CP_UP && type != CP_DOWN && type != CP_FREEZE && type != CP_HARM && type!=CP_STRUM && type!=CP_DETUNE);
+    return !drum || (type != CP_UP && type != CP_DOWN && type != CP_FREEZE && type != CP_HARM && type!=CP_STRUM && type!=CP_DETUNE && type!=CP_ADD);
 }
 /* Move pins with their effect, even when two slots have the same type.
  * A negative destination removes the slot and slides later slots left. */
@@ -366,8 +369,8 @@ static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle
     int n = cp_count(r);
     cp_change(&cp.slot, sel, 0, n && (cp.overview || n == CP_OPS) ? n-1 : n);
     for (int j = 0; j < 27; j++) {
-        if (!(keys & (1u << j)) || key_black(j)) continue;
-        int type = key_place(j) + (cp.more ? CP_CRUSH : 1);
+        if (!(keys & (1u << j)) || (key_black(j) && (drum || key_place(j)))) continue;
+        int type = key_black(j) ? CP_ADD : key_place(j) + (cp.more ? CP_CRUSH : 1);
         if (type >= CP_NOPS) continue;
         if (!cp_allowed(type, drum)) { cp_notice("MELODIC PATTERNS ONLY"); continue; }
         if (n == CP_OPS) { cp_notice("32 FX - CHAIN FULL"); break; }
@@ -394,7 +397,7 @@ static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle
     }
     cp_op *o = &r->ops[cp.slot];
     if (k[0]) {
-        int type = clamp(o->type + k[0], 1, CP_NOPS-1);
+        int type = clamp(o->type + k[0], 1, drum ? CP_HUMAN : CP_NOPS-1);
         while (!cp_allowed(type, drum)) type += k[0] > 0 ? 1 : -1;
         if (type != o->type) {
             for (int k=0;k<4;k++)
@@ -780,6 +783,21 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             remove_fx=!pin_edit.used && fm1_ms-pin_edit.start<450;
         }
     } else pin_edit.held=0;
+    /* ADD has a signed base and an independent pattern of offsets. */
+    if (cp.page==CP_CHAIN && !cp.more && r->ops[cp.slot].type==CP_ADD && CP_PRESS(B_LFO)) {
+        if (!mod) {
+            cp_copy_row(&cp_work,p,cp.lane);
+            mx_bank *bank=&cp_work.motion;
+            if (bank->used==MX_SLOTS) { cp_notice("6 MODS FULL"); return 1; }
+            cp_work.row.ops[cp.slot].sweep=MX_FIRST+bank->used;
+            bank->src[bank->used++]=(mx_src){.shape=MX_PAT,.hi=2*CP_ZERO,.time=3,
+                .size=2,.data={MX_SPLIT,CP_ZERO}};
+            if (!cp_commit(p,cp.cursor,cp.append,cp.lane,cp.slot)) return 1;
+        }
+        mx_ui=(mx_cursor){.on=1};
+        cp.overview=cp.notice[0]=0;
+        return 1;
+    }
     int wave_tap=0;
     if (cp.page!=CP_CHAIN || cp.more || (!cp_motion(r->ops[cp.slot].type) && r->ops[cp.slot].type!=CP_DUCK)) wave_hold=0;
     else if (CP_PRESS(B_LFO)) wave_hold=1;
@@ -813,7 +831,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     }
     if (!wave_tap && !remove_fx && save != BT_HOLD && !notes && !sel && !preset && !k[0] && !k[1] && !k[2] && !k[3] &&
         !(zoom.depth && (CP_PRESS(B_LFO) || CP_PRESS(B_ENV))) &&
-        !(cp.page==CP_RHYTHM && CP_PRESS(B_ENV)) &&
+        !(cp.page==CP_RHYTHM && (CP_PRESS(B_ENV) || CP_PRESS(B_LFO))) &&
         !(cp.page == CP_CHAIN && CP_PRESS(B_LFO)) && !CP_PRESS(B_REC) && !CP_PRESS(B_EDIT) && !CP_PRESS(B_OCTDN) && !CP_PRESS(B_OCTUP)) return 1;
     cp_zoom before=zoom;
     uint16_t cursor = cp.cursor;
@@ -860,10 +878,18 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         }
         if (r->len) {
             cp_change(&r->cycles, sel, 0, 255);
-            if (CP_PRESS(B_ENV)) {
-                r->gen=(r->gen+1)%(p->drum ? GEN_ARP : GEN_COUNT);
+            if (CP_PRESS(B_LFO) && r->gen==GEN_STRUCT) r->gate_off^=1;
+            else if (CP_PRESS(B_ENV) || CP_PRESS(B_LFO)) {
+                r->gen=CP_PRESS(B_LFO) ? GEN_STRUCT : (r->gen+1)%GEN_COUNT;
+                if (p->drum && r->gen==GEN_ARP) r->gen=GEN_STRUCT;
                 memcpy(r->knob,gen_start[r->gen],4);
-                cp.touch=0;
+                r->mask=r->gen==GEN_STRUCT ? gen_masks[0] : 0;
+                r->gate_off=cp.touch=0;
+            } else if (r->gen==GEN_STRUCT) {
+                cp_rhythm(r,k);
+                if (CP_PRESS(B_REC)) r->mask=gen_masks[r->knob[0]];
+                for (int j=0;j<27;j++) if ((notes&(1u<<j)) && !key_black(j) && key_place(j)<r->knob[2])
+                    r->mask^=gen_bit(r,key_place(j));
             } else if (r->gen && CP_PRESS(B_REC)) {
                 if (!gen_print(r)) return 1;
             } else cp_rhythm(r, k);
@@ -981,12 +1007,14 @@ static uint32_t cp_leds(uint32_t *mid)
     for (j = 0; j < 27; j++) {
         uint32_t i = key_place(j);
         if (key_black(j)) {
+            if (cp.page==CP_CHAIN && !p->drum && !i && r->ops[cp.slot].type==CP_ADD) mask |= 1u<<j;
             if (p->drum && !p->locked && i < NLANE) {
                 if (i == cp.lane || (drums & (1u << i))) mask |= 1u << j;
                 else if (p->row[i].len && !cp_muted(song.sel, i)) *mid |= 1u << j;
             }
             continue;
         }
+        if (cp.page==CP_RHYTHM && r->gen==GEN_STRUCT && i<gen_steps(r) && gen_hit(r,i)) mask |= 1u<<j;
         if (cp.page == CP_NOTES && p->drum && cp_base() + i < r->len && p->cells[r->start + cp_base() + i].note) {
             if (song.playing && gate.cell != cp_base() + i + 1) *mid |= 1u << j;
             else mask |= 1u << j;
@@ -1284,7 +1312,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
     cp_ratio(b,cursor+1,len);
     cv_text(8,73,&AF_M,cursor < len ? b : "+",T_TEXT);
     const char *focus = note;
-    if (c->group) {
+    if (c->group && hot!=2) {
         const cp_group *g=&p->groups.data[c->group-1];
         fmt_int(b,g->len);
         static const char *const suffix[]={" SUB"," ALT"," RND"," MIX"};
@@ -1360,7 +1388,9 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
         char label[72];
         label[cp_group_label(label,0,p,c)]=0;
         cv_text(8,4,&AF_S,modes[p->groups.data[c->group-1].mode],T_THEME);
-        cv_text_r(232,4,&AF_S,"LFO EDIT",T_MID,T_BG);
+        char weight[16]="WEIGHT  ";
+        fmt_int(weight+8,c->weight+1);
+        cv_text_r(232,4,&AF_S,weight,T_MID,T_BG);
         cv_free_text(8,23,&AF_M,label,T_TEXT,T_BG,224);
         cv_blit(0,190);
         return;
@@ -1383,6 +1413,7 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
     int bars = cp_cycles(r);
     unsigned period = 4*bars;
     unsigned ph = ((spt_win/SPT_WINS % period)*3584 + pfx_phase) << r->rate;
+    if (r->gen==GEN_STRUCT) { period=4; ph=pfx_phase*4; }
     int current = song.playing && hits ? (int)((ph % (period*3584))*steps / (period*3584)) : -1;
     char b[24];
     cv_begin(240,68,T_BG);
@@ -1402,7 +1433,20 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
         cv_rect(8+14*i,58,12,4,song.playing && i == (int)(spt_win&15) ? T_ACCENT : i%4 ? T_LINE : T_DIM);
     cv_blit(0,0);
     cv_begin(240,122,T_BG);
-    if (steps <= 32) {
+    if (r->gen==GEN_STRUCT) {
+        cv_text(8,4,&AF_S,"WHITE KEYS  TOGGLE",T_TEXT);
+        cv_text_r(232,4,&AF_S,r->gate_off ? "BYPASS" : "ON",T_ACCENT,T_BG);
+        for (int i=0;i<16;i++) {
+            int x=8+i%8*28,y=26+i/8*29,on=i<steps && gen_hit(r,i);
+            uint16_t bg=on ? T_THEME : T_SURF;
+            cv_rrect(x,y,25,24,3,bg,T_BG);
+            fmt_int(b,i+1);
+            cv_text_in(x,y+4,25,&AF_S,i<steps ? b : "-",on ? T_INK : T_DIM,bg);
+            if (i==current) cv_rect(x,y+24,25,2,T_ACCENT);
+        }
+        cv_text(8,94,&AF_S,"REC  RESET",T_MID);
+        cv_text_r(232,94,&AF_S,r->gate_off ? "LFO  ENABLE" : "LFO  BYPASS",T_THEME,T_BG);
+    } else if (steps <= 32) {
         for (int i = 0; i < steps; i++) {
             unsigned angle = ((i*65536u)/steps)<<16;
             int x = sine_i(angle), y = -sine_i(angle + 0x40000000u);
@@ -1419,7 +1463,7 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
         fmt_int(b,steps);
         str_cpy(b+str_len(b)," STEPS",7);
         cv_text(130,65,&AF_M,b,T_TEXT);
-        cv_text(130,90,&AF_S,r->gen ? "REC  PRINT" : hits ? "K3  ROTATE" : "K1  ADD HITS",T_THEME);
+        cv_text(130,90,&AF_S,r->gen ? "REC  PRINT" : "LFO  STRUCT",T_THEME);
     } else {
         int rows = (steps+31)/32, cols = (steps+rows-1)/rows;
         int w = 224/cols, h = 108/rows;
@@ -1480,7 +1524,7 @@ static void cp_browser(const cp_track *p, const cp_row *r)
                     cp.overview ? "SELECT  FX    OCT-/+  ROW" :
                     r->len ? "TAP A WHITE KEY TO ADD" : "ARP  ENTER NOTES FIRST";
     const char *z = list ? p->drum && !p->locked ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
-                    cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : "ENV  MORE FX    K1  TYPE";
+                    cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "B1  ADD    ENV  MORE FX";
     cv_text_in(0,6,240,&AF_S,a,T_TEXT,T_BG);
     cv_text_in(0,26,240,&AF_S,z,T_MID,T_BG);
     cv_blit(0,192);
