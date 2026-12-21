@@ -4,6 +4,8 @@
 
 **A six-part Strudel groovebox for the M-VAVE FM-1.** Build a beat, give a bass line its own loop length and let a melody follow changing chords. The whole arrangement runs on the instrument.
 
+> **Back up before flashing or returning to stock.** Switching through V15 erased patterns and user samples on our test device. [Read the storage limits and recovery notes](docs/DEVICE.md#before-installing) first.
+
 [Releases](https://github.com/kink80/afterburner-fm1/releases) · [Panel guide](docs/DEVICE.md) · [Pattern language](docs/STRUDEL.md) · [Build from source](BUILDING.md)
 
 The name is a nod to the arcade game. The pixel jet on the boot screen was drawn for this firmware.

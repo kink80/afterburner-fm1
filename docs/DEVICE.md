@@ -1,10 +1,15 @@
 # AFTERBURNER on the M-VAVE FM-1
 
 AFTERBURNER 0.1.0 uses the s19 project format. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.1.0-s19` in editor INFO. The MIDI port is `FM-1 AFTERBURNER`.
+updater and `AFTERBURNER v0.1.0-s19` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
 ## Before installing
+
+> **Switching firmware can erase user data.** On one physical FM-1, the 0.1.0 release installed from Felucca + Strudel s19 and retained all four saved projects with their patterns. After switching to stock V15 and installing 0.1.0 again, slot D was empty, the saved pattern data for all four slots and all three user samples were gone, and settings had changed. A visible project name does not guarantee its patterns survived.
+>
+> Before you switch, verify your backup includes the pattern objects for A–D, any unsaved working pattern, settings, presets and user samples. Keep the original audio separately. USR3 is read-only in this release. Restoring it requires a separate compatible writer. If you have no way to restore data you need, stay on the current firmware.
 
 1. Export a full backup with the editor for the firmware currently on the FM-1.
    Keep the file off the device and check it contains your projects, presets and samples.
@@ -17,7 +22,7 @@ This experimental build is based on Felucca 1.6.1.
    the complete objects including headers are at most 40, 40 and 48 KiB respectively.
    A larger set blocks writes in overlapping sectors. New uploads to USR1 and USR2
    are limited to 40 KiB including the header. Check size before starting any upload.
-   USR3 is read-only for samples and SLOOP's USR4 remains on flash but unavailable.
+   USR3 is read-only for samples and SLOOP's USR4 is unavailable.
    Uploading larger samples in another firmware could overwrite Strudel data.
    Use s3 or later. Earlier builds mishandle the second note and lack access to storage on UC25HQ80 units.
 3. Have the official M-VAVE V15 file and a recovery plan ready. While the device
