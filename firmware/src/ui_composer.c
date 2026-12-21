@@ -10,7 +10,7 @@ static struct {
     uint16_t undo_cursor;
     uint8_t can_undo, undo_append;
     uint16_t undo_version;
-    uint32_t notice_at, touch_at;
+    uint32_t notice_at, touch_at, drum_edit_t0;
     uint8_t touch;
     char notice[64];
 } cp;
@@ -46,6 +46,7 @@ static void cp_pick(int t, int l)
     mx_ui.on=wave_hold=pin_edit.held=0;
     zoom.depth=0;
     track_select(t);
+    cp.drum_edit_t0 = 0;
     cp.track = t;
     cp_lane[t] = cp.lane = l;
     cp.touch = cp.preview_cell = 0;
@@ -106,6 +107,15 @@ static int cp_audio_only(const cp_row *prev, const cp_cell *cells,int slot)
     *o=saved;
     return same;
 }
+static void cp_mark_undo(uint16_t cursor, uint8_t append)
+{
+    cp.undo_cursor = cursor;
+    cp.undo_append = append;
+    cp.undo_version = spt_sw_ver[song.sel];
+    cp.can_undo = 1;
+    cp.notice[0] = 0;
+}
+
 static int cp_commit(cp_track *p, uint16_t cursor, uint8_t append,int lane,int slot)
 {
     const cp_row *prev = &p->row[lane];
@@ -147,11 +157,7 @@ static int cp_commit(cp_track *p, uint16_t cursor, uint8_t append,int lane,int s
      * assignments. The cached row still describes the old source. */
     cp_write(p,-1,0);
     memcpy(cp_undo,cp_text,cp_size+1);
-    cp.undo_cursor = cursor;
-    cp.undo_append = append;
-    cp.undo_version = spt_sw_ver[song.sel];
-    cp.can_undo = 1;
-    cp.notice[0] = 0;
+    cp_mark_undo(cursor,append);
     /* The next cp_get sees the new version and repacks all lanes. */
     return 1;
 }
@@ -424,6 +430,7 @@ static void cp_leave(void)
     cp_remember();
     preview_req = 0;
     memset(&nav,0,sizeof nav);
+    cp.drum_edit_t0 = cp.clear = 0;
     cp.page = kb_lock = perf_solo = drum_solo_mask = 0;
     layer_masks();
     go_home();
@@ -480,6 +487,22 @@ static void cp_solo(int on)
 {
     perf_solo=on ? 1u<<song.sel : 0;
     drum_solo_mask=on && cp.page!=CP_MIX && drum_track(TSEL) ? (uint8_t)~(1u<<cp_selected_lane(song.sel)) : 0;
+}
+
+static void cp_confirm_clear(cp_track *p)
+{
+    if (cp.page == CP_LIST) {
+        /* One instrument owns one source. Snapshot it before the source pool
+         * compacts, and let the version change invalidate every lane cursor. */
+        memcpy(cp_undo,spt_source(song.sel),spt_len[song.sel]+1);
+        spt_clear(song.sel);
+        cp_mark_undo(cp.cursor,cp.append);
+    } else {
+        cp_copy_row(&cp_work,p,cp.lane);
+        cp_reset_row(&cp_work.row);
+        if (!cp_commit(p,cp.cursor,cp.append,cp.lane,cp.slot)) return;
+    }
+    preview_req = cp.preview_cell = cp.cursor = cp.append = cp.slot = 0;
 }
 
 #define CP_PRESS(b) (pressed & (1u << panel.btn[b]))
@@ -559,16 +582,25 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             }
         return 1;
     }
-    if (CP_PRESS(B_PLAY)) transport_req = song.playing || seq_counting() ? 2 : 1;
     sel = panel_enc(EN_SELECT);
     algo = panel_enc(EN_ALGO);
     preset = panel_enc(EN_PRESET);
     for (i = 0; i < 4; i++) k[i] = panel_enc(EN_K1 + i);
     if (cp.track != song.sel || cp.lane != cp_selected_lane(song.sel))
         cp_pick(song.sel, cp_selected_lane(song.sel));
-    if (algo && !cp.clear) cp_scroll(algo);
+    if (cp.clear) {
+        /* Consume encoder motion and keys without changing the target. */
+        cp_track *target = cp_get(song.sel);
+        if (target->locked || target->version != cp.undo_version) cp.clear = 0;
+        if (cp.clear && pressed == (1u << panel.btn[B_OCTUP])) cp_confirm_clear(target);
+        if (CP_PRESS(B_SAVE)) ui.save_t0 |= 2u;  /* cancel only */
+        if (pressed) cp.clear = 0;
+        return 1;
+    }
+    if (CP_PRESS(B_PLAY)) transport_req = song.playing || seq_counting() ? 2 : 1;
+    if (algo) cp_scroll(algo);
     /* GLO alone opens the mixer. A combination consumes its release. */
-    if (CP_PRESS(B_GLO) && !cp.clear) nav.glo=1;
+    if (CP_PRESS(B_GLO)) nav.glo=1;
     if (nav.glo && CP_DOWN(B_GLO)) {
         if (sel && (cp.page!=CP_MIX || !song.g[G_CLOCK])) {
             cp_tempo(sel);
@@ -624,7 +656,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         cp.notice[0]=cp.touch=0;
         return 1;
     }
-    if (!cp.clear && (arp || seq || fx || scl)) {
+    if (arp || seq || fx || scl) {
         int again=fx && cp.page==CP_CHAIN;
         mx_ui.on=wave_hold=pin_edit.held=0;
         zoom.depth=cp.more=0;
@@ -648,7 +680,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         hm_input(sel,preset,k,notes,CP_PRESS(B_EDIT),CP_PRESS(B_REC),save==BT_HOLD);
         return 1;
     }
-    if (cp.page == CP_LIST && !cp.clear) {
+    if (cp.page == CP_LIST) {
         if (sel) cp_scroll(sel);
         if (k[0]) {
             if (spt_active(song.sel)) cp_notice("ENGINE LOCKED BY PATTERN");
@@ -660,13 +692,13 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         if (preset) eng_list_step(preset);
     }
     cp_track *p = cp_get(song.sel);
-    if (cp.page==CP_LIST && !cp.clear && !p->locked && !p->drum) {
+    if (cp.page==CP_LIST && !p->locked && !p->drum) {
         if (k[1] || k[2]) hm_link_edit(k[1],k[2]);
         cp_voice(k[3]);
     }
     /* Pick the lane before processing white keys from the same frame.
      * A selector by itself never writes a hit or creates an empty row. */
-    if (!mx_ui.on && p->drum && !p->locked && !cp.clear && notes) {
+    if (!mx_ui.on && p->drum && !p->locked && notes) {
         for (i = 0; i < 27; i++) {
             if (!(notes & (1u << i)) || !key_black(i)) continue;
             notes &= ~(1u << i);
@@ -687,20 +719,25 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     if (p->locked || p->version != cp.undo_version) cp.can_undo = 0;
     if (p->locked) {
         cp.page = CP_LIST;
-        cp.clear = 0;
-        if (CP_PRESS(B_SEQ) || CP_PRESS(B_ARP)) cp_notice("UPLOADED CODE - READ ONLY");
-    } else if (cp.clear) {
-        if (CP_PRESS(B_OCTUP) && cp.undo_version == p->version) {
-            cp_copy_row(&cp_work,p,cp.lane);
-            cp_reset_row(&cp_work.row);
-            if (cp_commit(p, cp.cursor, cp.append,cp.lane,cp.slot)) cp.cursor = cp.append = cp.slot = 0;
-        }
-        if (CP_PRESS(B_SAVE)) ui.save_t0 |= 2u;  /* cancel only */
-        if (pressed || cp.undo_version != p->version) cp.clear = 0;
-        pressed = 0;   /* any other button only cancels */
-    } else if (cp.page == CP_LIST && CP_PRESS(B_EDIT) && r->len) {
-        cp.clear = 1;
-        cp.undo_version = p->version;
+        if (CP_PRESS(B_SEQ) || CP_PRESS(B_ARP) || CP_PRESS(B_EDIT)) cp_notice("UPLOADED CODE - READ ONLY");
+    }
+    /* A drum tap deletes one hit on release. Holding must leave that hit
+     * intact until the player explicitly confirms the lane clear. */
+    int clear_lane = 0;
+    if (cp.page == CP_NOTES && p->drum && !zoom.depth &&
+        (CP_PRESS(B_EDIT) || cp.drum_edit_t0)) {
+        uint32_t edit = btn_hold(&cp.drum_edit_t0,B_EDIT,now,1);
+        pressed &= ~(1u << panel.btn[B_EDIT]);
+        if (edit == BT_TAP) pressed |= 1u << panel.btn[B_EDIT];
+        clear_lane = edit == BT_HOLD;
+    } else cp.drum_edit_t0 = 0;
+    if (!p->locked && (clear_lane || (cp.page == CP_LIST && CP_PRESS(B_EDIT)))) {
+        cp.drum_edit_t0 = cp.touch = cp.notice[0] = 0;
+        if (clear_lane ? r->len : p->used) {
+            cp.clear = 1;
+            cp.undo_version = p->version;
+        } else cp_notice(clear_lane ? "LANE EMPTY" : p->drum ? "KIT EMPTY" : "PATTERN EMPTY");
+        return 1;
     }
     if (cp.page==CP_LIST && CP_PRESS(B_REC)) cp_mute();
     if (nav.held) cp_solo(1);
@@ -725,7 +762,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     int remove_fx=0;
-    if (!cp.clear && (cp.page==CP_CHAIN || cp.page==CP_RHYTHM)) {
+    if (cp.page==CP_CHAIN || cp.page==CP_RHYTHM) {
         if (CP_PRESS(B_EDIT)) {
             pin_edit.held=1;
             pin_edit.used=0;
@@ -1184,6 +1221,18 @@ static void cp_assign_view(const cp_track *p)
     cv_blit(0,118);
 }
 
+static void cp_clear_prompt(const cp_track *p)
+{
+    int y = cp.page == CP_LIST ? 192 : 190;
+    const char *question = cp.page == CP_NOTES ? "CLEAR THIS DRUM LANE?" :
+                           p->drum ? "CLEAR ALL DRUM LANES?" : "CLEAR THIS PATTERN?";
+    cv_begin(240,240-y,T_BG);
+    cv_rect(8,0,224,1,T_LINE);
+    cv_text_in(0,6,240,&AF_S,question,T_ACCENT,T_BG);
+    cv_text_in(0,26,240,&AF_S,"OCT-  CANCEL    OCT+  CLEAR",T_TEXT,T_BG);
+    cv_blit(0,y);
+}
+
 static void cp_notes_view(cp_track *p, const cp_row *r)
 {
     const cp_cell empty = {0};
@@ -1228,7 +1277,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
         fmt_int(b,cp_cycles(r));
         str_cpy(b+str_len(b),cp_cycles(r)==1 ? " BAR" : " BARS",6);
         cv_text_in(85,35,70,&AF_S,b,T_MID,T_BG);
-        cv_text_r(232,35,&AF_S,"LFO GROUP",T_THEME,T_BG);
+        cv_text_r(232,35,&AF_S,drum ? "HOLD EDIT" : "LFO GROUP",T_THEME,T_BG);
     }
     cv_text(8,58,&AF_S,hot >= 0 ? names[hot] :
             zoom.depth ? "SUBSTEP" : cursor >= len ? "NEW STEP" : "STEP",T_MID);
@@ -1305,6 +1354,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
             cv_rect(x+9,y+20,9,2,sel ? T_INK : T_ACCENT);
     }
     cv_blit(0,94);
+    if (cp.clear) { cp_clear_prompt(p); return; }
     cv_begin(240,50,T_BG);
     if (c->group) {
         char label[72];
@@ -1414,9 +1464,10 @@ static void cp_browser(const cp_track *p, const cp_row *r)
     if (list) cp_list();
     else if (cp.overview) cp_stack_map(r);
     else cp_stack_keys(p->drum);
+    if (cp.clear) { cp_clear_prompt(p); return; }
     cv_begin(240,48,T_BG);
     cv_rect(8,0,224,1,T_LINE);
-    if (list && !p->drum && !p->locked && !cp.clear) {
+    if (list && !p->drum && !p->locked) {
         const char *engine=ENGINES[TSEL->eng_req]->name;
         cp_knob(0,"ENGINE",text_w(&AF_S,engine)>50 ? "K1" : engine,0);
         cp_knob(1,"FOLLOW",hm_modes[hm_mode(song.sel)],0);
@@ -1425,15 +1476,13 @@ static void cp_browser(const cp_track *p, const cp_row *r)
         cv_blit(0,192);
         return;
     }
-    const char *a = cp.clear ? "CLEAR THIS PATTERN?" :
-                    list ? p->drum ? "BLACK 1-8  DRUM    ARP  HITS" : "ARP  NOTES    SEQ  RHYTHM" :
+    const char *a = list ? p->drum ? "BLACK 1-8  DRUM    ARP  HITS" : "ARP  NOTES    SEQ  RHYTHM" :
                     cp.overview ? "SELECT  FX    OCT-/+  ROW" :
                     r->len ? "TAP A WHITE KEY TO ADD" : "ARP  ENTER NOTES FIRST";
-    const char *z = cp.clear ? "OCT-  CANCEL    OCT+  CLEAR" :
-                    list ? "SELECT  ROW   REC  MUTE   FX  SOLO" :
+    const char *z = list ? p->drum && !p->locked ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
                     cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : "ENV  MORE FX    K1  TYPE";
-    cv_text_in(0,6,240,&AF_S,a,cp.clear ? T_ACCENT : T_TEXT,T_BG);
-    cv_text_in(0,26,240,&AF_S,z,cp.clear ? T_TEXT : T_MID,T_BG);
+    cv_text_in(0,6,240,&AF_S,a,T_TEXT,T_BG);
+    cv_text_in(0,26,240,&AF_S,z,T_MID,T_BG);
     cv_blit(0,192);
 }
 

@@ -420,6 +420,22 @@ selected drum. White keys toggle hits in its pattern.
 
 ![Drum rows in Notes and Instruments](images/strudel-kit.png)
 
+### Clear a kit, a drum lane or a hit
+
+- **Whole kit** — From Home, tap **ARP twice** to open Instruments.
+  Turn **ALGO** to the drum track and tap **EDIT**. The display asks
+  **CLEAR ALL DRUM LANES?** even when the selected drum has no hits.
+- **One lane** — From Home, tap **ARP once** to open the drum grid on
+  that track. Choose a drum with its black key and **hold EDIT** until
+  you see **CLEAR THIS DRUM LANE?**
+- **One hit** — On the grid, tap **EDIT** to remove the selected hit
+  immediately. You can also toggle it with its white key.
+
+Press **OCT+** to confirm a prompt or **OCT-** to cancel. Clearing removes
+the affected patterns, their FX and Home knob assignments. The instrument
+preset and other tracks stay intact. To undo, **hold SAVE** before making
+another edit or switching tracks or lanes.
+
 ### Rhythm generators
 
 Start with notes in **ARP**, then tap **SEQ**. Tap **ENV** to move through Euclid,

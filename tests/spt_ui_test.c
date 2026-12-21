@@ -1415,6 +1415,62 @@ static int native_fx_audio(void)
 }
 
 
+static int clear_patterns(void)
+{
+    int bad=0;
+    char saved[SPT_CODE_MAX+1];
+    home_with(NULL); stop_transport();
+    set_engine_of(&trk[1],ENGI_DRUM);
+    trk[1].engine=trk[1].eng_req;
+    press(B_ARP); turn(EN_ALGO,-6); tap_key(white(0));
+    turn(EN_ALGO,1);
+    /* SWITCH T2 has only a clap, while the initial selection is kick. */
+    tap_key(black(2)); tap_key(white(4)); tap_key(white(12));
+    press(B_SEQ); map_home(0,0); press(B_ARP);
+    tap_key(black(0)); press(B_ARP);
+    strcpy(saved,spt_source(1));
+    press(B_EDIT);
+    bad+=check("T2 offers kit clear from an empty kick lane",cp.page==CP_LIST && cp.clear &&
+        !cp_get(1)->row[0].len && cp_get(1)->row[2].len && cp_get(1)->pins.key[0]);
+    turn(EN_ALGO,1); turn(EN_SELECT,-1); tap_key(black(2)); press(B_OCTDN);
+    bad+=check("cancel keeps the original lane and kit",!cp.clear && song.sel==1 && !cp.lane &&
+        !strcmp(saved,spt_source(1)));
+    press(B_EDIT); press(B_OCTUP);
+    bad+=check("kit clear leaves T1 and drum engine intact",!spt_len[1] && spt_len[0] &&
+        cp_get(1)->drum && !cp_get(1)->pins.key[0]);
+    hold(B_SAVE);
+    bad+=check("one undo restores the clap and Home assignment",!strcmp(saved,spt_source(1)));
+    press(B_ARP); hold(B_EDIT);
+    bad+=check("empty lane hold gives feedback",!cp.clear && !strcmp(cp.notice,"LANE EMPTY"));
+    tap_key(white(0)); tap_key(white(4)); press(B_EDIT);
+    cp_track *p=cp_get(1);
+    bad+=check("short EDIT deletes one hit",!cp.clear && p->cells[p->row[0].start].note &&
+        !p->cells[p->row[0].start+4].note);
+    tap_key(black(2)); strcpy(saved,spt_source(1));
+    hold(B_EDIT);
+    bad+=check("lane prompt leaves the selected hit intact",cp.clear && !strcmp(saved,spt_source(1)));
+    press(B_OCTDN);
+    bad+=check("cancel lane clear preserves both patterns",!cp.clear && !strcmp(saved,spt_source(1)));
+    hold(B_EDIT); press(B_OCTUP);
+    p=cp_get(1);
+    bad+=check("confirmed lane clear removes just clap and its assignment",
+        p->row[0].len && !p->row[2].len && !p->pins.key[0]);
+    hold(B_SAVE);
+    bad+=check("undo lane clear restores both patterns",!strcmp(saved,spt_source(1)));
+    press(B_ARP); press(B_EDIT); press(B_OCTUP);
+    bad+=check("one confirmation clears multiple lanes",!spt_len[1] && !cp_get(1)->used);
+    press(B_EDIT);
+    bad+=check("empty kit gives feedback",!cp.clear && !strcmp(cp.notice,"KIT EMPTY"));
+    turn(EN_ALGO,-1); press(B_EDIT); press(B_OCTUP);
+    bad+=check("melodic clear still works",!spt_len[0]);
+    hold(B_SAVE); press(B_EDIT);
+    load(0,"note(60)"); press(B_OCTUP); press(B_EDIT);
+    bad+=check("stale confirmation and EDIT protect uploaded code",!cp.clear &&
+        cp_get(0)->locked && !strcmp(spt_source(0),"note(60)"));
+    press(B_HOME); clear_all();
+    return bad;
+}
+
 int main(void)
 {
     int bad;
@@ -1435,6 +1491,7 @@ int main(void)
     bad += direct_controls();
     bad += native_tools();
     bad += native_fx_audio();
+    bad += clear_patterns();
     printf("%s\n", bad ? "SPT UI TEST FAILED" : "spt ui tests passed");
     return bad != 0;
 }
