@@ -4,9 +4,11 @@
 _Static_assert(CP_OPS <= 32, "one active bit per effect");
 enum { CP_OFF, CP_REV, CP_PLY, CP_FAST, CP_SLOW, CP_EARLY, CP_LATE, CP_DROP, CP_ITER,
        CP_LPF, CP_HPF, CP_UP, CP_DOWN, CP_REPEAT, CP_ECHO, CP_ROOM, CP_FREEZE,
-       CP_CRUSH, CP_DRIVE, CP_TREM, CP_GAIN, CP_GATE, CP_GHOST, CP_STUTTER, CP_HARM, CP_PAN, CP_VOL, CP_DETUNE, CP_ACID, CP_ACCENT, CP_DUCK, CP_STRUM, CP_HUMAN, CP_NOPS };
+       CP_CRUSH, CP_DRIVE, CP_TREM, CP_GAIN, CP_GATE, CP_GHOST, CP_STUTTER, CP_HARM, CP_PAN, CP_VOL, CP_DETUNE, CP_ACID, CP_ACCENT, CP_DUCK, CP_STRUM, CP_HUMAN, CP_ADD, CP_NOPS };
 /* Legacy codes below 8192 retain the s18 bit layout. */
 #define CP_EXT 8192
+/* Signed ADD offsets use the same unsigned storage as other FX. */
+#define CP_ZERO 48
 typedef struct { uint8_t type, amount, every, length, bypass:1, sweep:7, source, release; } cp_op;
 _Static_assert(sizeof(cp_op) == 7, "compact pattern row");
 /* Seven intervals between each pair of original cutoff settings.
@@ -20,8 +22,8 @@ static int cp_stored_amount(cp_op o)
     if (!cp_filter(o.type)) return o.amount;
     return (o.amount-1)%PFX_STEPS ? o.amount+16 : 1+(o.amount-1)/PFX_STEPS;
 }
-static const uint8_t cp_min[] = {0,0,2,2,2,1,1,1,2,1,1,1,1,2,1,1,1,4,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1};
-static const uint8_t cp_max[] = {0,0,8,4,4,15,15,9,16,PFX_CUTOFF,PFX_CUTOFF,3,3,32,10,10,10,8,5,4,10,20,15,9,12,100,100,100,100,100,100,50,30};
+static const uint8_t cp_min[] = {0,0,2,2,2,1,1,1,2,1,1,1,1,2,1,1,1,4,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,0};
+static const uint8_t cp_max[] = {0,0,8,4,4,15,15,9,16,PFX_CUTOFF,PFX_CUTOFF,3,3,32,10,10,10,8,5,4,10,20,15,9,12,100,100,100,100,100,100,50,30,2*CP_ZERO};
 static int cp_take(const char **src, const char *s)
 {
     const char *p = *src;
@@ -119,7 +121,9 @@ static int cp_read_ops(const char **src, cp_op *ops, mx_bank *bank)
         o->source=o->release=0;
         o->bypass = (code >> 5) & 1;
         o->sweep = code >> 6;
-        if (o->sweep>MX_FIRST || (o->sweep && !cp_motion(o->type))) return 0;
+        if (o->type==CP_ADD) {
+            if (o->sweep && o->sweep!=MX_FIRST) return 0;
+        } else if (o->sweep>MX_FIRST || (o->sweep && !cp_motion(o->type))) return 0;
         o->length = 1;
         if (o->type >= CP_NOPS ||
             !cp_read_num(src, cp_min[o->type], cp_max[o->type] + (cp_filter(o->type) ? 16 : 0), &o->amount) ||
@@ -127,7 +131,10 @@ static int cp_read_ops(const char **src, cp_op *ops, mx_bank *bank)
             (ext && !cp_read_num(src, 1, o->every, &o->length))) return 0;
         if (o->type==CP_DUCK && (!cp_take(src," d=") ||
             !cp_read_num(src,0,NTRK*(NLANE+1)-1,&o->source) || !cp_read_num(src,0,7,&o->release))) return 0;
-        if (o->sweep==MX_FIRST && !mx_read(src,o,bank)) return 0;
+        if (o->sweep==MX_FIRST) {
+            if (!mx_read(src,o,bank)) return 0;
+            if (o->type==CP_ADD && bank->src[o->sweep-MX_FIRST].shape!=MX_PAT) return 0;
+        }
         if (cp_filter(o->type))
             o->amount = o->amount <= 16 ? 1 + PFX_STEPS*(o->amount-1) : o->amount - 16;
     }

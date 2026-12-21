@@ -11,13 +11,13 @@
  * than covers the last separator). Share this space between the kit rows. */
 /* Even the shortest NOTES wrapper consumes over 48 bytes. */
 #define CP_CAP ((SPT_CODE_MAX - 48u) / 2u)
-static const char *const cp_op_name[] = {"ADD","REV","PLY","FAST","SLOW","EARLY","LATE","DROP","ITER",
+static const char *const cp_op_name[] = {"NEW","REV","PLY","FAST","SLOW","EARLY","LATE","DROP","ITER",
     "LPF","HPF","OCT+","OCT-","REPEAT","ECHO","REVERB","FREEZE",
     "CRUSH","DRIVE","TREM","GAIN","GATE","GHOST","STUT","HARM","PAN","VOL",
-    "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE"};
+    "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD"};
 static const char *const cp_fn[] = {"","rev","ply","fast","slow","early","late","degradeBy","iter",
-    "","","transpose","transpose","segment","","","","","","","gain","legato","off","sometimesBy","superimpose","","","","","","","",""};
-static const uint8_t cp_default[] = {0,0,2,2,2,1,1,3,4,1+7*PFX_STEPS,1+4*PFX_STEPS,1,1,8,4,4,10,6,2,3,7,5,2,4,7,50,50,14,55,40,80,12,10};
+    "","","transpose","transpose","segment","","","","","","","gain","legato","off","sometimesBy","superimpose","","","","","","","","","add"};
+static const uint8_t cp_default[] = {0,0,2,2,2,1,1,3,4,1+7*PFX_STEPS,1+4*PFX_STEPS,1,1,8,4,4,10,6,2,3,7,5,2,4,7,50,50,14,55,40,80,12,10,CP_ZERO};
 _Static_assert(NELEM(cp_op_name)==CP_NOPS && NELEM(cp_fn)==CP_NOPS && NELEM(cp_default)==CP_NOPS &&
                NELEM(cp_min)==CP_NOPS && NELEM(cp_max)==CP_NOPS,"FX metadata");
 typedef struct {
@@ -39,6 +39,8 @@ typedef struct {
     uint16_t hits, steps;               /* zero hits bypasses Euclid */
     uint8_t rot, rate;                  /* rate 2 = normal */
     uint8_t gen, knob[4];               /* live generator over the source cells */
+    uint16_t mask;                     /* STRUCT onsets before rotation */
+    uint8_t gate_off;
     cp_op ops[CP_OPS];
 } cp_row;
 /* Four pins per instrument, including independent lanes of the same kit.
@@ -110,7 +112,28 @@ static int cp_count(const cp_row *r)
     while (n && !r->ops[n-1].type) n--;
     return n;
 }
-static void cp_transform(const cp_op *o)
+/* One representation for the display and the Strudel operand. Base zero
+ * displays the written offsets. An ALT root advances once per step time.
+ * Each node needs at most a separator and three characters (-96 to 96). */
+#define CP_ADD_TEXT (MX_CAP*4+1)
+static int cp_add_values(char *b,const uint8_t *d,int i,int base)
+{
+    int start=i, x=d[i++];
+    if (x<MX_SPLIT) fmt_int(b,base+(x==MX_BASE ? 0 : x-CP_ZERO));
+    else {
+        int alt=!start || (x>=MX_ALT && x<MX_PICK);
+        *b++=alt ? '<' : '[';
+        for (int j=0;j<mx_count(x);j++) {
+            if (j) *b++=x>=MX_PICK ? '|' : ' ';
+            i=cp_add_values(b,d,i,base);
+            b+=str_len(b);
+        }
+        *b++=alt ? '>' : ']';
+        *b=0;
+    }
+    return i;
+}
+static void cp_transform(const cp_op *o,const mx_bank *motion)
 {
     char b[16];
     if (o->bypass || !*cp_fn[o->type])
@@ -125,7 +148,24 @@ static void cp_transform(const cp_op *o)
     cp_put(cp_fn[o->type]);
     cp_put("(");
     if (o->type == CP_HARM) cp_put("y=>y.transpose(");
-    if (o->type == CP_EARLY || o->type == CP_LATE || o->type == CP_GHOST) {
+    if (o->type == CP_ADD) {
+        cp_put("note(");
+        int base=o->amount-CP_ZERO;
+        if (o->sweep) {
+            const mx_src *s=&motion->src[o->sweep-MX_FIRST];
+            cp_put("\"");
+            char offsets[CP_ADD_TEXT];
+            cp_add_values(offsets,s->data,0,base);
+            cp_put(offsets);
+            cp_put("\"");
+            if (s->time!=3) {
+                cp_put(s->time<3 ? ".fast(" : ".slow(");
+                cp_number(s->time<3 ? 8>>s->time : s->time-2);
+                cp_put(")");
+            }
+        } else cp_number(base);
+        cp_put(")");
+    } else if (o->type == CP_EARLY || o->type == CP_LATE || o->type == CP_GHOST) {
         fmt_fix(b, o->amount * 625, 4);
         cp_put(b);
     } else if (o->type == CP_DROP || o->type == CP_GAIN || o->type == CP_GATE || o->type == CP_STUTTER) {
@@ -161,6 +201,7 @@ static void cp_write_cell(const cp_cell *c, const cp_bank *bank)
             cp_write_cell(&g->cells[j],bank);
         }
         cp_put(g->mode==CG_ALT ? ">" : "]");
+        if (c->weight) { cp_put("@"); cp_number(c->weight+1); }
         return;
     }
     if (!c->note) {
@@ -221,6 +262,7 @@ static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const 
         /* Preserve input cells even when a mask silences every note. */
         cp_put(" gen="); cp_number(r->gen);
         for (i=0;i<4;i++) cp_field(r->knob[i]);
+        if (r->gen==GEN_STRUCT) { cp_put(" mask="); cp_number(r->mask); cp_field(r->gate_off); }
         cp_put(" src="); cp_sequence(cells,r->len,bank);
     }
     cp_put("\nnote(\"");
@@ -233,19 +275,19 @@ static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const 
             cp_write_cell(&c,bank);
         }
         cp_put(">");
-    } else if (r->gen) {
+    } else if (r->gen && r->gen!=GEN_STRUCT) {
         cp_cell out[32];
         int n=gen_make(r,cells,out);
         cp_sequence(out,n,bank);
     } else cp_sequence(cells,r->len,bank);
     cp_put("\")");
-    if (r->gen) {
+    if (r->gen && r->gen!=GEN_STRUCT) {
         if (gen_free(r)) cp_put(".fast(16)");
         if (r->knob[3]!=10) {
             cp_op gate={CP_GATE,r->knob[3],1,1,0,0};
-            cp_transform(&gate);
+            cp_transform(&gate,motion);
         }
-    } else if (r->hits) {
+    } else if (!r->gen && r->hits) {
         cp_put(".euclidRot(");
         cp_number(r->hits);
         cp_put(",");
@@ -264,8 +306,11 @@ static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const 
         cp_number(1 << (r->rate < 2 ? 2 - r->rate : r->rate - 2));
         cp_put(")");
     }
-    for (i = 0; i < CP_OPS; i++)
-        cp_transform(&r->ops[i]);
+    /* The gate grid repeats every bar, even over a multi-bar melody.
+     * Resolve degrees before chromatic OCT/HARM mark the source pitch. */
+    if (r->gen==GEN_STRUCT && !r->gate_off) gen_structure(r);
+    for (i=0;i<count;i++) if (r->ops[i].type==CP_ADD) cp_transform(&r->ops[i],motion);
+    for (i=0;i<count;i++) if (r->ops[i].type!=CP_ADD) cp_transform(&r->ops[i],motion);
 }
 
 static int cp_write(const cp_track *p, int replace, const cp_edit *edit)
@@ -307,7 +352,13 @@ static int cp_read_cell(const char **src,cp_track *p,cp_cell *c,int l,int depth)
             cp_cell *child=&g->cells[g->len++];
             if (!cp_read_cell(src,p,child,l,depth+1)) return 0;
             if (!c->note) c->note=child->note;
-            if (cp_take(src,alternate ? ">" : "]")) return g->len>=2;
+            if (cp_take(src,alternate ? ">" : "]")) {
+                if (cp_take(src,"@")) {
+                    if (!cp_read_num(src,2,8,&v)) return 0;
+                    c->weight=v-1;
+                }
+                return g->len>=2;
+            }
             if (!alternate && g->len==1)
                 g->mode=**src==',' ? CG_STACK : **src=='|' ? CG_RANDOM : CG_SPLIT;
         } while (cp_take(src,cp_sep[g->mode]));
@@ -350,6 +401,7 @@ static int cp_read_row(const char **src, cp_track *p)
         r->hits > r->steps || !cp_read_num(src, 0, r->steps - 1, &r->rot) ||
         !cp_read_num(src, 0, 4, &r->rate)) return 0;
     if (!cp_read_ops(src, r->ops,&p->motion)) return 0;
+    if (p->drum) for (i=0;i<CP_OPS;i++) if (r->ops[i].type==CP_ADD) return 0;
     if (!p->used && cp_take(src," home="))
         for (i=0; i<4; i++)
             if (!cp_read_value(src,0,PIN_COUNT*256-1,&p->pins.key[i])) return 0;
@@ -359,6 +411,8 @@ static int cp_read_row(const char **src, cp_track *p)
         if (!cp_read_num(src,1,GEN_COUNT-1,&r->gen) || (p->drum && r->gen==GEN_ARP)) return 0;
         for (i=0;i<4;i++)
             if (!cp_read_num(src,gen_lo[r->gen][i],gen_hi[r->gen][i],&r->knob[i])) return 0;
+        if (r->gen==GEN_STRUCT && (!cp_take(src," mask=") ||
+            !cp_read_value(src,0,65535,&r->mask) || !cp_read_num(src,0,1,&r->gate_off))) return 0;
         if (!cp_take(src," src=")) return 0;
     } else if (!cp_take(src, "\nnote(\"")) return 0;
     for (i = 0; i < r->len; i++) {

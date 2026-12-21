@@ -71,7 +71,7 @@ static void mx_shift(cp_op *o,int delta)
     if (!delta) return;
     int lo=cp_min[o->type],hi=cp_max[o->type],old=o->amount;
     cp_change(&o->amount,delta,lo,hi);
-    if (o->sweep<MX_FIRST) return;
+    if (o->type==CP_ADD || o->sweep<MX_FIRST) return;
     mx_src *s=&cp_work.motion.src[o->sweep-MX_FIRST];
     delta=o->amount-old;
     if (s->shape==MX_PAT) {
@@ -84,6 +84,7 @@ static void mx_shift(cp_op *o,int delta)
 }
 static int mx_display(int type,int v)
 {
+    if (type==CP_ADD) return v-CP_ZERO;
     return cp_filter(type) ? pfx_value(pfx_hz,v) : type==CP_PAN ? 2*v-100 : v;
 }
 
@@ -121,7 +122,8 @@ static void mx_edit(cp_op *o,int sel,int *k,uint32_t notes,int group,int mode,in
         return;
     }
     if (del && add) { i=mx_child(d,g,--*at); add=0; }
-    int step=k[0]+k[1]*8, value=add || d[i]>=MX_BASE ? o->amount : d[i];
+    int zero=o->type==CP_ADD ? CP_ZERO : o->amount;
+    int step=k[0]+k[1]*8, value=add || d[i]>=MX_BASE ? zero : d[i];
     if (!notes && !step && !del && !rest) return;
     if (step && !add && d[i]>=MX_SPLIT) { cp_notice("LFO  EDIT GROUP"); return; }
     if (add) {
@@ -135,7 +137,7 @@ static void mx_edit(cp_op *o,int sel,int *k,uint32_t notes,int group,int mode,in
         s->size-=end-i-1+drop;
         if (drop) return;
     }
-    for (int j=0;j<27;j++) if (notes&(1u<<j)) value=lo+(hi-lo)*j/26;
-    d[i]=rest ? MX_BASE : del ? o->amount : clamp(value+step,lo,hi);
+    for (int j=0;j<27;j++) if (notes&(1u<<j)) value=o->type==CP_ADD ? CP_ZERO+j-7 : lo+(hi-lo)*j/26;
+    d[i]=rest ? MX_BASE : del ? zero : clamp(value+step,lo,hi);
     if (notes || rest) (*at)++;
 }
