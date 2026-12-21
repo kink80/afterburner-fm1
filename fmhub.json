@@ -7,5 +7,6 @@
   "image": "docs/card.png",
   "cheat": "https://github.com/kink80/afterburner-fm1/blob/main/docs/DEVICE.md",
   "color": "#FF8959",
-  "sounds": "licensed: Hügelton Sample Pack and Felucca presets including FM6 voices, GPL-3.0-only. Versilian Studios VSCO-2 Community Edition and VCSL instrument samples, CC0 1.0."
+  "sounds": "licensed: Hügelton Sample Pack and Felucca presets including FM6 voices, GPL-3.0-only. Versilian Studios VSCO-2 Community Edition and VCSL instrument samples, CC0 1.0.",
+  "verify": "hub-f689dc96"
 }
