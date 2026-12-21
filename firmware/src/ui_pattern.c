@@ -202,6 +202,7 @@ static void cp_write_cell(const cp_cell *c, const cp_bank *bank)
         }
         cp_put(g->mode==CG_ALT ? ">" : "]");
         if (c->weight) { cp_put("@"); cp_number(c->weight+1); }
+        if (c->drop) { cp_put("?0."); cp_number(c->drop); }
         return;
     }
     if (!c->note) {
@@ -356,6 +357,10 @@ static int cp_read_cell(const char **src,cp_track *p,cp_cell *c,int l,int depth)
                 if (cp_take(src,"@")) {
                     if (!cp_read_num(src,2,8,&v)) return 0;
                     c->weight=v-1;
+                }
+                if (cp_take(src,"?0.")) {
+                    if (!cp_read_num(src,1,9,&v)) return 0;
+                    c->drop=v;
                 }
                 return g->len>=2;
             }

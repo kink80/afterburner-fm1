@@ -1,7 +1,7 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.2.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.2.0-s20` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.3.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.3.0-s21` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
@@ -37,8 +37,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.2.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.2.0).
+Download the matching **source archive**, **afterburner-0.3.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.3.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -51,13 +51,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.2.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.3.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.2.0.fwsc
+python tools/fm1_install.py afterburner-0.3.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -108,11 +108,12 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s20 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s21 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
-or ADD. Earlier versions may open these patterns as read-only code.
+or ADD. Use 0.3.0 or later for chance on a whole group. Earlier versions may
+open these patterns as read-only code.
 
 To fit all six instruments, hardware delay is capped at about 500 ms
 (previously 743 ms). The legacy slicer buffer is 23 ms per part
@@ -170,8 +171,9 @@ retired.
 mute for the selected part or kit lane. In Instruments, REC alone does
 the same. HOME always returns to performance.
 
-**LFO** opens a group on a note or effect value. Use **ARP** to step back
-in Notes, or **FX** to step back in Values. ENV changes the group mode.
+Play two or more steps, then tap **LFO** to group the last two or **ENV**
+to alternate them. **K2** extends the selection to the left. Tap **LFO**
+to apply or **EDIT** to cancel. Hold **LFO** for detailed editing.
 
 ### Home performance controls
 
@@ -241,13 +243,17 @@ effect to reopen it. Each effect has its own steps and clock.
 - Turn **SELECT** or **K3** to pick a step. The **+** slot appends.
   **K1** adjusts the value, **K2** moves eight positions at once and
   **K4** changes the duration of the entire pattern.
-- Press **LFO** on a value to open a group. Enter more values to divide
-  that step equally. Tap **ENV** inside the group to cycle SPLIT, ALT
-  and PICK. **FX** goes up one level and returns to the stack at the top.
+- After entering values, tap **LFO** for SPLIT or **ENV** for ALT.
+  **K1** chooses SPLIT, ALT or RANDOM (PICK). **K2** sets how many values
+  to include, ending at the last value played or the one you selected.
+  Tap **LFO** to apply, play the next value to continue or tap **EDIT** to
+  cancel. ADD and PAT use one value at a time, so only K1 and K2 are active.
+- Hold **LFO** for detailed editing. Inside a group, tap **ENV** to
+  change mode. **FX** goes up one level and returns to the stack at the top.
 - **REC** inserts the base value. **EDIT** deletes the selected item.
   Hold **SAVE** to undo the last change.
 
-Try VOL values 100, 25 and 75. Select 25, press LFO and enter 50. SPLIT
+Try VOL values 100, 25, 50 and 75. Select 50 and tap LFO twice. SPLIT
 plays both 25 and 50 within the middle third. ALT chooses 25 on one
 pass and 50 on the next. PICK makes one repeatable random choice per
 pass. The three modes correspond to `[25 50]`, `<25 50>` and `[25|50]`.
@@ -283,15 +289,28 @@ To play the forward phrase from [arp.js](https://github.com/kink80/strudel_tunes
    Tap SCL again for chords. Both views share roots and durations.
 3. Tap **ARP**. With the input octave at zero, play **C4, REC, E4, REC,
    G4, REC, C5**. The display shows degrees 0, 4, 7 and 12. REC enters a rest.
-4. Tap **LFO**, play **G4**, then tap **ARP** to return. Press **REC**
-   for the final rest. Press **PLAY** to hear `0 ~ 4 ~ 7 ~ [12 7] ~`.
+4. Play **G4**. Tap **LFO** to preview `[12 7]`, then press **REC**
+   to apply and enter the final rest. Press **PLAY** to hear `0 ~ 4 ~ 7 ~ [12 7] ~`.
    To hear the reversed phrase, add REV from Pattern FX.
 
 ![One step set to alternate, choose randomly or stack](images/strudel-choices.png)
 
-In Notes or Drums, select a step and tap **LFO** to open it. Tap **ENV**
-inside the group to cycle through these modes. The group takes one outer
-step in every mode. Select the group in Notes to read its pitches below the grid.
+#### Group steps after playing
+
+1. Play the notes or drum hits. To group an earlier passage, turn **SELECT**
+   to its last step. The footer highlights the selected expression.
+2. Tap **LFO** for SPLIT or **ENV** for ALTERNATE. The preview starts with
+   the last two steps. The pattern keeps playing unchanged.
+3. Turn **K1** to choose a mode and **K2** to include up to 16 steps.
+   **K3** sets the weight of the whole group. **K4** sets its chance.
+   The orange range counts top-level steps. Each existing group counts as one.
+4. Tap **LFO** to apply or **EDIT** to cancel. Playing the next key applies
+   the group and continues in one edit. **REC** does the same with a rest
+   in Notes. Hold **SAVE** to undo.
+
+Notes close up around the new step. Drums keep the same grid length.
+The roll starts at the first selected pad, the remaining selected pads
+become rests, and hits outside the selection stay on their original beats.
 
 | Mode | Example | Playback |
 | --- | --- | --- |
@@ -300,15 +319,19 @@ step in every mode. Select the group in Notes to read its pitches below the grid
 | RANDOM | `[12\|7]` | Pick one on each pass. The same note can repeat |
 | STACK | `[12,7]` | Play both at once. Use a polyphonic voice to hear both |
 
-Opening a single note keeps it and queues the next key for the second
-position. Turn **K3** on the closed group to weight the entire step.
+For `[0 [4 7]]`, play **0, 4, 7**, tap **LFO twice** to make `[4 7]`,
+then tap **LFO twice** again to group it with 0. For `<0 [4 7]>`, use
+**ENV → LFO** for the second pair of taps.
+
+Hold **LFO** on a step for detailed editing. Opening a single note keeps
+it and queues the next key for the second position. Tap **ENV** inside a
+group to cycle modes. Turn **K3** on a closed group to weight the entire step.
 Inside the group, K3 weights the selected member. In an existing group, **SELECT** picks a note to replace or
 the **+** to append. Use **REC** for a rest, **EDIT** to remove a member,
 and K1–K4 for pitch or hit, repeat, weight and chance. On drums, a white key
 enters a hit of the selected drum. Black keys still select lanes.
 
-Press **LFO** on a member to open another level. For example, enter 0,
-tap LFO, enter 4, tap LFO and enter 7 for `[0 [4 7]]`. Tap **ARP** to
+Press **LFO** on a member to open another level. Tap **ARP** to
 return one level. Hold **SAVE** to undo the last edit. The panel supports
 16 members per group, three levels and 16 groups per instrument, shared
 across a kit. Source size, compiler limits and polyphony still apply.
@@ -525,8 +548,10 @@ chromatic octave and harmony effects. Multiple ADD effects can be stacked.
    **K2** jumps by eight, and **K4** sets the time per outer step, from
    eight steps per bar to 64 bars per step. **REC** writes zero.
    **EDIT** deletes the selected offset.
-3. On an offset, **LFO** opens a group. **ENV** cycles SPLIT, ALT and
-   PICK. A nested ALT advances on each visit to its parent. **FX** goes
+3. Tap **LFO** to group recent offsets, or **ENV** to alternate them.
+   Choose the mode with **K1** and count with **K2**. Tap **LFO** to
+   apply. Hold **LFO** for detailed editing. A nested ALT advances
+   on each visit to its parent. **FX** goes
    back one level. In the stack, K2 shifts the base and keeps the
    written offsets intact. **REC** bypasses the whole ADD effect.
 
@@ -543,15 +568,15 @@ and black (B) keys separately from the left. Open Notes with **ARP**.
 | Step | Keys and buttons | Result |
 | --- | --- | --- |
 | 1 | W5, then set K3 to 2 | `0@2` |
-| 2 | W1, LFO, ENV, W2, LFO, B3, ARP twice, then set K3 to 3 | `<-7 [-5 -2]>@3` |
-| 3 | W5, LFO, ENV, W3, W6, B4, ARP, then set K3 to 3 | `<0 -3 2 1>@3` |
+| 2 | W1, W2, B3, LFO twice, ENV, K3 to 3, LFO | `<-7 [-5 -2]>@3` |
+| 3 | W5, W3, W6, B4, ENV, K2 to 4, K3 to 3, LFO | `<0 -3 2 1>@3` |
 
 1. Tap **SEQ → LFO**. Keep **SWITCH**, rotation 0, 16 steps, gate 70%
    and **AUTO 1**. This already sets the gate length.
 2. Tap **FX → B1**. Set **K2** to **7**. Tap **LFO** and play
-   **W8, W7, W5, W5**. Leave K4 at one bar per step.
-3. Turn **SELECT** one click left from +. Tap **LFO → ENV → W6**,
-   then **FX twice**. Check for `<5 4 0 <0 2>>` in ADD.
+   **W8, W7, W5, W5, W6**. Leave K4 at one bar per step.
+3. Tap **ENV → LFO** to alternate the last pair. Tap **FX** once.
+   Check for `<5 4 0 <0 2>>` in ADD.
 4. Press **PLAY** if stopped. The fourth offset alternates between 0 and
    2, giving two different endings over eight bars.
 

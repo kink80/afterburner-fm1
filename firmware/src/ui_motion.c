@@ -108,6 +108,7 @@ static void mx_edit(cp_op *o,int sel,int *k,uint32_t notes,int group,int mode,in
     int g=mx_group(s), lo=cp_min[o->type], hi=cp_max[o->type];
     uint8_t *d=s->data,*at=&mx_ui.at[mx_ui.depth];
     int n=mx_count(d[g]);
+    if (sel || k[2] || group || del || k[0] || k[1]) mx_ui.advanced=0;
     cp_change(at,sel+k[2],0,n);
     int i=mx_child(d,g,*at), add=*at==n;
     if (mode && mx_ui.depth) d[g]=MX_SPLIT+(d[g]-MX_SPLIT+16)%48;
@@ -125,7 +126,7 @@ static void mx_edit(cp_op *o,int sel,int *k,uint32_t notes,int group,int mode,in
     int zero=o->type==CP_ADD ? CP_ZERO : o->amount;
     int step=k[0]+k[1]*8, value=add || d[i]>=MX_BASE ? zero : d[i];
     if (!notes && !step && !del && !rest) return;
-    if (step && !add && d[i]>=MX_SPLIT) { cp_notice("LFO  EDIT GROUP"); return; }
+    if (step && !add && d[i]>=MX_SPLIT) { cp_notice(mx_ui.depth ? "LFO  EDIT GROUP" : "HOLD LFO  EDIT GROUP"); return; }
     if (add) {
         if (n==16 || s->size==MX_CAP) { cp_notice("PATTERN FULL"); return; }
         for (int j=s->size++;j>i;j--) d[j]=d[j-1];
@@ -139,5 +140,5 @@ static void mx_edit(cp_op *o,int sel,int *k,uint32_t notes,int group,int mode,in
     }
     for (int j=0;j<27;j++) if (notes&(1u<<j)) value=o->type==CP_ADD ? CP_ZERO+j-7 : lo+(hi-lo)*j/26;
     d[i]=rest ? MX_BASE : del ? zero : clamp(value+step,lo,hi);
-    if (notes || rest) (*at)++;
+    if (notes || rest) { (*at)++; mx_ui.advanced=1; }
 }
