@@ -19,7 +19,7 @@ The five MIT-licensed [Felucca engines](https://github.com/hugelton/Felucca-Engi
 are included at c46e008 with local changes to the Analog engine.
 The package includes the application and the update loader. The build retains
 upstream intermediate filenames. The public release renames `build/felucca.fwsc`
-to `afterburner-0.2.0.fwsc` without changing its contents.
+to `afterburner-0.3.0.fwsc` without changing its contents.
 
 ## Prerequisites (macOS)
 

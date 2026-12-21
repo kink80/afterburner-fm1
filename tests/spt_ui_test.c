@@ -868,20 +868,20 @@ static int grouped_notes(void)
     tap_key(7); press(B_REC); tap_key(11); press(B_REC);
     tap_key(14); press(B_REC); tap_key(19);
     int v=spt_sw_ver[0];
-    press(B_LFO); press(B_ARP);
+    hold(B_LFO); press(B_ARP);
     bad+=check("inspect and close leaves the step intact",!zoom.depth && spt_sw_ver[0]==v);
     btn_down(B_SCL); frame(); press(B_OCTUP); press(B_OCTDN); btn_up(B_SCL); frame();
     bad+=check("SCL with octave keys stays in Notes",!zoom.depth && !song.octave && cp.cursor==6);
-    press(B_LFO); tap_key(14); press(B_ARP); press(B_REC);
+    hold(B_LFO); tap_key(14); press(B_ARP); press(B_REC);
     bad+=check("bracketed pair stays inside step seven",cp_get(0)->row[0].len==8 &&
         has(spt_source(0),"60 ~ 64 ~ 67 ~ [72 67] ~"));
-    turn(EN_SELECT,-1); press(B_LFO);
+    turn(EN_SELECT,-1); hold(B_LFO);
     const char *groups[]={"[12 7]","<12 7>","[12|7]","[12,7]","[12 7]"};
     for (int i=0;i<5;i++) {
         if (i) press(B_ENV);
         if (i==4) {
             press(B_ARP); press(B_FX); tap_key(white(0));
-            press(B_ARP); press(B_LFO);
+            press(B_ARP); hold(B_LFO);
         }
         char src[256];
         snprintf(src,sizeof src,"n(\"0 ~ 4 ~ 7 ~ %s ~\").scale(\"[G:minor G:minor G:minor G:major Eb:lydian Eb:lydian D:phrygian D:phrygian]/8\")%s",groups[i],i==4 ? ".rev()" : "");
@@ -906,10 +906,10 @@ static int grouped_notes(void)
     bad+=check("third level and rest, depth guard",zoom.depth==3 && has(spt_source(0),"[72 [67 [64 ~]]]"));
     hold(B_SAVE);
     bad+=check("undo nested edit restores its parent",!zoom.depth && has(spt_source(0),"[72 [67 64]]"));
-    press(B_LFO); turn(EN_SELECT,1); press(B_EDIT);
+    hold(B_LFO); turn(EN_SELECT,1); press(B_EDIT);
     bad+=check("delete collapses pair into a single step",has(spt_source(0),"67 ~ 72 ~"));
     press(B_ARP); turn(EN_ALGO,3); tap_key(white(0));
-    press(B_LFO); tap_key(white(1)); press(B_REC);
+    hold(B_LFO); tap_key(white(1)); press(B_REC);
     cp_track *kit=cp_get(3);
     bad+=check("drum roll with a rest fits the original pad",kit->drum && !kit->locked &&
         kit->row[cp.lane].len==16 && kit->groups.used==1 && kit->groups.data[0].len==3);
@@ -921,7 +921,7 @@ static int grouped_notes(void)
     bad+=check("switching kit lanes preserves random roll",!zoom.depth && kit->groups.used==1 &&
         kit->groups.data[0].mode==CG_RANDOM && kit->row[lane].len==16 && kit->row[cp.lane].len==16);
     turn(EN_ALGO,-2);
-    press(B_LFO); press(B_REC); tap_key(7);
+    hold(B_LFO); press(B_REC); tap_key(7);
     turn(EN_K2,1); turn(EN_K3,1); turn(EN_K4,-1);
     bad+=check("rest first, then repeat, weight and probability",has(spt_source(1),"[~ 60*2@2?0.1]"));
     for (int i=2;i<CP_PAGE;i++) tap_key(7);
@@ -930,9 +930,9 @@ static int grouped_notes(void)
         cp_get(1)->groups.data[0].len==CP_PAGE);
     press(B_ARP);
     for (int i=1;i<CP_GROUPS;i++) {
-        tap_key(7); press(B_LFO); tap_key(11); press(B_ARP);
+        tap_key(7); hold(B_LFO); tap_key(11); press(B_ARP);
     }
-    tap_key(7); press(B_LFO);
+    tap_key(7); hold(B_LFO);
     v=spt_sw_ver[1]; tap_key(11);
     bad+=check("full group pool keeps all existing groups",v==spt_sw_ver[1] && !cp_get(1)->locked &&
         cp_get(1)->groups.used==CP_GROUPS);
@@ -1064,7 +1064,7 @@ static int value_patterns(void)
     int bad=0,ver=spt_sw_ver[0];
     btn_down(B_LFO); frame(); turn(EN_K1,8); btn_up(B_LFO); frame();
     bad+=check("PAT opens at the current amount",mx_ui.on && cp_get(0)->motion.used==1);
-    tap_key(0); tap_key(26); turn(EN_SELECT,-1); press(B_LFO); tap_key(13);
+    tap_key(0); tap_key(26); turn(EN_SELECT,-1); hold(B_LFO); tap_key(13);
     const mx_src *s=&cp_get(0)->motion.src[0];
     bad+=check("two levels of values fit inside one sustained note",s->size==5 &&
         mx_value(s,0,0)==0 && mx_value(s,0,1792)==1600 && mx_value(s,0,2688)==800);
@@ -1177,7 +1177,7 @@ static int direct_controls(void)
     bad+=check("SCL opens Chords directly from FX",cp.page==CP_HARMONY && !hm_scales && cp_button()==B_SCL);
     press(B_SCL);
     bad+=check("SCL again opens Scales",hm_scales && cp.page==CP_HARMONY);
-    press(B_ARP); press(B_LFO);
+    press(B_ARP); hold(B_LFO);
     int cursor=cp.cursor;
     btn_down(B_SCL); frames(720);
     turn(EN_K2,2);
@@ -1231,7 +1231,7 @@ static int direct_controls(void)
     bad+=check("OCT selects INT USB TRS, external clock ignores SELECT",ok && !song.g[G_CLOCK]);
     press(B_GLO);
     bad+=check("GLO returns to the untouched note position",cp.page==CP_NOTES && cp.cursor==cursor && version==spt_sw_ver[0]);
-    press(B_LFO); press(B_GLO); press(B_GLO);
+    hold(B_LFO); press(B_GLO); press(B_GLO);
     bad+=check("a mixer visit preserves the note group",cp.page==CP_NOTES && zoom.depth==1);
     press(B_HOME); press(B_GLO);
     bad+=check("GLO from Home is the same mixer",cp.page==CP_MIX && !ui.ly && !ui.lock && kb_lock);
@@ -1415,6 +1415,78 @@ static int native_fx_audio(void)
 }
 
 
+static int group_after_playing(void)
+{
+    int bad=0;
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    harmony=(hm_song){0}; song.octave=0;
+    press(B_ARP);
+    tap_key(7); press(B_LFO);
+    bad+=check("tap with only one note stays on the main grid",!zoom.depth && !wrap.count);
+    tap_key(9); tap_key(11); tap_key(12);
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0));
+    int version=spt_sw_ver[0];
+    press(B_LFO); turn(EN_K2,20); turn(EN_K1,3);
+    bad+=check("group preview only selects written steps",wrap.count==4 && wrap.mode==CG_STACK &&
+        !zoom.depth && spt_sw_ver[0]==version && !strcmp(saved,spt_source(0)));
+    press(B_EDIT);
+    bad+=check("cancel preserves cursor and notes",!wrap.count && cp.cursor==3 &&
+        cp.append && !strcmp(saved,spt_source(0)));
+    turn(EN_SELECT,-1);
+    press(B_ENV); turn(EN_K1,1); turn(EN_K3,1); turn(EN_K4,-2); tap_key(14);
+    bad+=check("accept with a key inserts before the following note",!wrap.count &&
+        !cp_get(0)->locked && cp.cursor==2 && has(spt_source(0),"60 [62|64]@2?0.2 67 65"));
+    hold(B_SAVE);
+    bad+=check("undo restores the group and continuation in one edit",!strcmp(saved,spt_source(0)));
+    turn(EN_SELECT,6);
+    press(B_LFO); turn(EN_K1,3); press(B_LFO);
+    bad+=check("group from + makes the final pair simultaneous",has(spt_source(0),"60 62 [64,65]"));
+    press(B_ENV); press(B_LFO); press(B_LFO); press(B_LFO);
+    bad+=check("successive wraps use whole groups",has(spt_source(0),"[60 < 62 [64,65]>]"));
+    tap_key(14); strcpy(saved,spt_source(0));
+    press(B_LFO); press(B_LFO);
+    bad+=check("fourth level refused with source untouched",wrap.count==2 && !strcmp(saved,spt_source(0)));
+    press(B_EDIT); turn(EN_SELECT,-1); hold(B_LFO);
+    bad+=check("hold inspects the existing group",zoom.depth==1 && !wrap.count);
+    press(B_ARP); turn(EN_ALGO,3);
+    tap_key(white(8)); tap_key(white(2)); tap_key(white(3));
+    press(B_LFO); press(B_LFO);
+    cp_track *kit=cp_get(3);
+    const cp_row *row=&kit->row[cp.lane];
+    const cp_cell *c=kit->cells+row->start;
+    bad+=check("grouped drum hits leave the grid and later hits in place",kit->drum && row->len==16 &&
+        c[2].group && !c[3].note && c[8].note && cp.cursor==2);
+    press(B_ENV); press(B_EDIT);
+    bad+=check("drum cancel does not delete the roll",!wrap.count && cp_get(3)->groups.used==1);
+    press(B_ENV); turn(EN_ALGO,-2);
+    bad+=check("changing track clears a pending selection",!wrap.count && song.sel==1);
+    tap_key(7); press(B_FX); press(B_ENV); tap_key(white(9));
+    btn_down(B_LFO); frame(); turn(EN_K1,8); btn_up(B_LFO); frame();
+    tap_key(0); tap_key(26); tap_key(13);
+    press(B_ENV); turn(EN_K1,3); press(B_LFO);
+    const mx_src *s=&cp_get(1)->motion.src[0];
+    bad+=check("PAT wraps last two values with scalar modes only",s->size==5 &&
+        s->data[0]==MX_SPLIT+1 && s->data[2]==MX_PICK+1 && !mx_ui.depth);
+    press(B_LFO); tap_key(0);
+    s=&cp_get(1)->motion.src[0];
+    bad+=check("PAT can nest then continue on the next key",s->size==7 &&
+        s->data[1]==MX_SPLIT+1 && s->data[3]==MX_PICK+1 && !s->data[6]);
+    press(B_LFO); press(B_REC);
+    s=&cp_get(1)->motion.src[0];
+    bad+=check("PAT accepts the group and writes BASE",s->size==9 && s->data[8]==MX_BASE);
+    strcpy(saved,spt_source(1));
+    press(B_LFO); press(B_LFO);
+    bad+=check("fourth value group refused before changing the pattern",wrap.count==2 &&
+        !strcmp(saved,spt_source(1)));
+    press(B_EDIT); press(B_FX); turn(EN_ALGO,1); press(B_ARP);
+    tap_key(7); tap_key(9); tap_key(11); press(B_LFO); press(B_REC);
+    bad+=check("confirm with REC closes the split and adds a rest",
+        !wrap.count && has(spt_source(2),"60 [62 64] ~"));
+    press(B_HOME);
+    return bad;
+}
+
 /* A short panel score against the original eight-bar transcription.
  * Compare the voiced scheduler events as well as the raw degrees. */
 static int structured_lead(void)
@@ -1427,11 +1499,11 @@ static int structured_lead(void)
     song.octave=0;
     press(B_ARP);
     tap_key(7); turn(EN_K3,1);                           /* 0@2 */
-    tap_key(0); press(B_LFO); press(B_ENV); tap_key(2);
-    press(B_LFO); tap_key(5); press(B_ARP); press(B_ARP);
-    turn(EN_K3,2);                                       /* <-7 [-5 -2]>@3 */
-    tap_key(7); press(B_LFO); press(B_ENV); tap_key(4); tap_key(9); tap_key(8);
-    press(B_ARP); turn(EN_K3,2);                         /* <0 -3 2 1>@3 */
+    tap_key(0); tap_key(2); tap_key(5);
+    press(B_LFO); press(B_LFO);                          /* [-5 -2] */
+    press(B_ENV); turn(EN_K3,2); press(B_LFO);           /* <-7 [-5 -2]>@3 */
+    tap_key(7); tap_key(4); tap_key(9); tap_key(8);
+    press(B_ENV); turn(EN_K2,2); turn(EN_K3,2); press(B_LFO); /* <0 -3 2 1>@3 */
     bad+=check("three weighted steps keep nested alternatives",cp_get(0)->row[0].len==3 &&
         has(spt_source(0),"60@2 < 53 [55 58]>@3 < 60 57 62 61>@3"));
     press(B_SEQ); press(B_LFO);
@@ -1439,8 +1511,8 @@ static int structured_lead(void)
         has(spt_source(0),".struct(\"1 1@2 1 1@2 1 1@3 1@2 1 1 1 1\").legato(.7)"));
     press(B_FX); tap_key(black(0)); turn(EN_K2,7);
     press(B_LFO); tap_key(12); tap_key(11); tap_key(7); tap_key(7);
-    turn(EN_SELECT,-1); press(B_LFO); press(B_ENV); tap_key(9);
-    press(B_FX); press(B_FX);
+    tap_key(9); press(B_ENV); press(B_LFO);
+    press(B_FX);
     char saved[SPT_CODE_MAX+1];
     strcpy(saved,spt_source(0));
     spt_clear(0);
@@ -1585,6 +1657,7 @@ int main(void)
     bad += native_tools();
     bad += native_fx_audio();
     bad += clear_patterns();
+    bad += group_after_playing();
     bad += structured_lead();
     printf("%s\n", bad ? "SPT UI TEST FAILED" : "spt ui tests passed");
     return bad != 0;

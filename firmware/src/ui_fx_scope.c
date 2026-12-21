@@ -255,6 +255,13 @@ static void mx_draw(const cp_track *p,const cp_op *o,const mx_src *s)
     cv_text_r(232,82,&AF_S,b,T_DIM,T_BG);
     cv_blit(0,90);
     cv_begin(240,50,T_BG);
+    if (!mx_ui.depth && cp_hot()<0) {
+        cp_phrase(p,&p->row[cp.lane],s,at-(mx_ui.advanced && at),4);
+        cv_text(8,27,&AF_S,"ENV  ALT",T_THEME);
+        cv_text_r(232,27,&AF_S,"HOLD LFO  EDIT",T_MID,T_BG);
+        cv_blit(0,190);
+        return;
+    }
     cp_knob(0,cp_filter(o->type) ? "Hz" : "VALUE",tag,value);
     cp_knob(1,"COARSE","x8",0);
     cp_knob(2,"STEP",at==n ? "+" : 0,at+1);

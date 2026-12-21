@@ -15,8 +15,13 @@ static struct {
     char notice[64];
 } cp;
 static uint8_t wave_hold;
-typedef struct { uint8_t on,depth,at[MX_DEPTH+1]; } mx_cursor;
+typedef struct { uint8_t on,depth,at[MX_DEPTH+1],advanced; } mx_cursor;
 static mx_cursor mx_ui;
+static struct {
+    uint32_t t0;
+    uint16_t version,end;   /* exclusive, in top-level steps */
+    uint8_t count,mode,weight,drop;
+} wrap;
 static struct { uint8_t held,used,kind; uint32_t start; } pin_edit;
 typedef struct { uint8_t depth, at[CP_DEPTH], append, mode, first; } cp_zoom;
 static cp_zoom zoom;
@@ -42,6 +47,7 @@ static void cp_remember(void)
 }
 static void cp_pick(int t, int l)
 {
+    wrap.t0=wrap.count=0;
     preview_req = 0;
     mx_ui.on=wave_hold=pin_edit.held=0;
     zoom.depth=0;
@@ -218,7 +224,8 @@ static void cp_adjust(cp_cell *c,int drum,int preset,const int *k)
 {
     if (c->group) {
         c->weight=clamp(c->weight+k[2],0,7);
-        if (preset || k[0] || k[1] || k[3]) cp_notice("LFO  OPEN GROUP");
+        c->drop=clamp(c->drop-k[3],0,9);
+        if (preset || k[0] || k[1]) cp_notice(zoom.depth ? "LFO  OPEN GROUP" : "HOLD LFO  EDIT GROUP");
         return;
     }
     if (k[0]) {
@@ -430,6 +437,7 @@ static void cp_start(int page)
 
 static void cp_leave(void)
 {
+    wrap.t0=wrap.count=0;
     cp_remember();
     preview_req = 0;
     memset(&nav,0,sizeof nav);
@@ -452,6 +460,7 @@ static uint32_t cp_button(void)
  * The mixer always addresses whole instruments, including the kit. */
 static void cp_global(void)
 {
+    wrap.t0=wrap.count=0;
     if (cp.page==CP_MIX) {
         if (!nav.back) { cp_leave(); return; }
         cp.page=nav.back;
@@ -510,6 +519,7 @@ static void cp_confirm_clear(cp_track *p)
 
 #define CP_PRESS(b) (pressed & (1u << panel.btn[b]))
 #define CP_DOWN(b) (fm1_in.buttons & (1u << panel.btn[b]))
+#include "ui_wrap.c"
 static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
 {
     int k[4], i, sel, algo, preset;
@@ -646,6 +656,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         nav.back=0;
         mx_ui.on=0;
     }
+    if (arp || seq || fx || scl || save==BT_HOLD) wrap.t0=wrap.count=0;
     if (arp && cp.page==CP_NOTES && zoom.depth) {
         cp_track *p=cp_get(song.sel);
         if (!p->locked && p->version==cp_zoom_version) cp_zoom_out(p,&p->row[cp.lane]);
@@ -654,6 +665,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     if (fx && mx_ui.on) {
+        mx_ui.advanced=0;
         if (mx_ui.depth) mx_ui.depth--;
         else mx_ui.on=0;
         cp.notice[0]=cp.touch=0;
@@ -724,6 +736,16 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         cp.page = CP_LIST;
         if (CP_PRESS(B_SEQ) || CP_PRESS(B_ARP) || CP_PRESS(B_EDIT)) cp_notice("UPLOADED CODE - READ ONLY");
     }
+    const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
+    if (p->locked || !mod || mod->shape!=MX_PAT || save==BT_HOLD) mx_ui.on=0;
+    if (nav.held) cp_solo(1);
+    if (p->locked || wrap.version!=p->version) wrap.count=0;
+    if (!p->locked && save!=BT_HOLD &&
+        ((cp.page==CP_NOTES && !zoom.depth) || (mx_ui.on && !mx_ui.depth))) {
+        int action=cp_wrap_input(p,r,mx_ui.on ? mod : 0,pressed,notes,now,k);
+        if (action==1) return 1;
+        if (action==2) pressed |= 1u << panel.btn[B_LFO];  /* detail editor */
+    } else wrap.t0=0;
     /* A drum tap deletes one hit on release. Holding must leave that hit
      * intact until the player explicitly confirms the lane clear. */
     int clear_lane = 0;
@@ -743,7 +765,6 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     if (cp.page==CP_LIST && CP_PRESS(B_REC)) cp_mute();
-    if (nav.held) cp_solo(1);
     kb_lock = cp.page == CP_NOTES && !p->drum && !hm_mode(song.sel) ? KB_NOTES : 1;
     if (p->locked || cp_muted(song.sel, cp.lane)) preview_req = 0;
     if (sel || preset || pressed || notes || cp.page == CP_LIST) cp.touch = 0;
@@ -751,8 +772,6 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         cp.touch = i+1;
         cp.touch_at = fm1_ms;
     }
-    const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
-    if (p->locked || !mod || mod->shape!=MX_PAT || save==BT_HOLD) mx_ui.on=0;
     if (mx_ui.on) {
         if (pressed || notes || sel || k[0] || k[1] || k[2] || k[3]) {
             mx_cursor before=mx_ui;
@@ -1190,38 +1209,9 @@ static void cp_stack_keys(int drum)
     }
 }
 
+#include "ui_wrap_draw.c"
 #include "ui_fx_scope.c"
 
-/* Playback never takes the edit cursor or its readout. */
-/* Show written pitches in the current degree system, independent of the
- * bar being played. Keep the display buffer separate from the compiler. */
-static int cp_group_label(char *b,int n,const cp_track *p,const cp_cell *c)
-{
-    if (n>=50) return n;
-    if (!c->group) {
-        if (!c->note || p->drum) b[n++]=c->note ? 'x' : '~';
-        else {
-            if (c->alt) b[n++]='<';
-            hm_note_label(b+n,c->note-1);
-            n+=str_len(b+n);
-            if (c->alt) {
-                b[n++]=' ';
-                hm_note_label(b+n,c->alt-1);
-                n+=str_len(b+n);
-                b[n++]='>';
-            }
-        }
-        return n;
-    }
-    const cp_group *g=&p->groups.data[c->group-1];
-    b[n++]=g->mode==CG_ALT ? '<' : '[';
-    for (int i=0;i<g->len && n<50;i++) {
-        if (i) b[n++]=*cp_sep[g->mode];
-        n=cp_group_label(b,n,p,&g->cells[i]);
-    }
-    if (n<50) b[n++]=g->mode==CG_ALT ? '>' : ']';
-    return n;
-}
 static void cp_assign_view(const cp_track *p)
 {
     int key=cp_pin_target(p);
@@ -1283,8 +1273,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
     char b[24], note[12] = "-";
     if (c->note) hm_note_label(note,c->note-1);
     cv_begin(240,94,T_BG);
-    static const char *const modes[]={"SPLIT","ALTERNATE","RANDOM","STACK"};
-    cp_head(p,zoom.depth ? modes[zoom.mode] : drum ? "DRUMS" : mode ? hm_modes[mode] : "NOTES");
+    cp_head(p,zoom.depth ? cp_modes[zoom.mode] : drum ? "DRUMS" : mode ? hm_modes[mode] : "NOTES");
     const char *msg = cp_message();
     if (*msg) cv_free_text(8,35,&AF_S,msg,T_ACCENT,T_BG,224);
     else if (zoom.depth) {
@@ -1312,7 +1301,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
     cp_ratio(b,cursor+1,len);
     cv_text(8,73,&AF_M,cursor < len ? b : "+",T_TEXT);
     const char *focus = note;
-    if (c->group && hot!=2) {
+    if (c->group && hot!=2 && hot!=3) {
         const cp_group *g=&p->groups.data[c->group-1];
         fmt_int(b,g->len);
         static const char *const suffix[]={" SUB"," ALT"," RND"," MIX"};
@@ -1334,7 +1323,7 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
     if (zoom.depth) {
         cv_text(8,3,&AF_S,zoom.depth==CP_DEPTH ? "REC REST" : "LFO DEEPER",T_THEME);
         str_cpy(b,"ENV  ",sizeof b);
-        str_cpy(b+5,modes[(zoom.mode+1)%4],sizeof b-5);
+        str_cpy(b+5,cp_modes[(zoom.mode+1)%4],sizeof b-5);
         cv_text_r(232,3,&AF_S,b,T_THEME,T_BG);
         for (int i=0;i<len;i++) {
             int w=224/len;
@@ -1384,21 +1373,25 @@ static void cp_notes_view(cp_track *p, const cp_row *r)
     cv_blit(0,94);
     if (cp.clear) { cp_clear_prompt(p); return; }
     cv_begin(240,50,T_BG);
-    if (c->group) {
-        char label[72];
-        label[cp_group_label(label,0,p,c)]=0;
-        cv_text(8,4,&AF_S,modes[p->groups.data[c->group-1].mode],T_THEME);
-        char weight[16]="WEIGHT  ";
-        fmt_int(weight+8,c->weight+1);
-        cv_text_r(232,4,&AF_S,weight,T_MID,T_BG);
+    if (zoom.depth && c->group && hot<0) {
+        char label[CP_LABEL];
+        cp_group_label(label,0,p,c);
+        cv_text(8,4,&AF_S,cp_modes[p->groups.data[c->group-1].mode],T_THEME);
         cv_free_text(8,23,&AF_M,label,T_TEXT,T_BG,224);
+        cv_blit(0,190);
+        return;
+    }
+    if (!zoom.depth && len && hot<0) {
+        cp_phrase(p,r,0,cursor,4);
+        cv_text(8,27,&AF_S,"ENV  ALT",T_THEME);
+        cv_text_r(232,27,&AF_S,c->group ? "HOLD LFO  EDIT" : "LFO  GROUP",T_MID,T_BG);
         cv_blit(0,190);
         return;
     }
     fmt_int(b,values[3]);
     str_cpy(b+str_len(b),"%",2);
     for (int i = 0; i < 4; i++)
-        cp_knob(i,names[i],c->group || !c->note ? "-" : !i ? drum ? "ON" : note : i == 3 ? b : 0,values[i]);
+        cp_knob(i,names[i],(c->group ? i<2 : !c->note) ? "-" : !i ? drum ? "ON" : note : i == 3 ? b : 0,values[i]);
     cv_blit(0,190);
 }
 
@@ -1637,7 +1630,10 @@ static int cp_draw(void)
     int grey = ux.mono;
     if (grey) palette_set(3);
     const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
-    if (mx_ui.on && mod && mod->shape==MX_PAT && !p->locked) mx_draw(p,&r->ops[cp.slot],mod);
+    if (wrap.count && wrap.version==p->version && !p->locked &&
+        (cp.page==CP_NOTES || (mx_ui.on && mod && mod->shape==MX_PAT)))
+        cp_wrap_view(p,r,mx_ui.on ? mod : 0);
+    else if (mx_ui.on && mod && mod->shape==MX_PAT && !p->locked) mx_draw(p,&r->ops[cp.slot],mod);
     else if (pin_edit.held && !p->locked) cp_assign_view(p);
     else if (cp.page == CP_HARMONY) hm_view();
     else if (cp.page == CP_NOTES) cp_notes_view(p,r);

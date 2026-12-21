@@ -22,6 +22,8 @@ The name is a nod to the arcade game. The pixel jet on the boot screen was drawn
 4. Press **SCL** (sometimes marked **SEL**) to pick a root and progression. Hold **SCL** to decide how each part follows.
 5. Press **FX** to add a filter. Hold **LFO** and turn **K1** to choose a sine wave. Set the low and high values with **K2** and **K3**, then set the sweep length with **K4**.
 
+**Try grouping.** On a melodic part, play three notes. Tap **LFO** to preview a split of the last two, then tap **LFO** to apply. Tap **ENV** followed by **LFO** to alternate the first note with that pair. Hold **LFO** to edit the members. [See the grouping controls](docs/DEVICE.md#group-steps-after-playing).
+
 ![FM-1 pattern effect controls](docs/images/strudel-fx-scope.png)
 
 | To do this | Use |
