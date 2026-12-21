@@ -1,0 +1,2 @@
+strudel-fm1 b0c1522e0b110ec10022c868fb9301bf04a382b9 (branch engine, "slider: value, min, max and step must be within -32768..32767")
+Local FM-1 changes to include/ and src/ follow this upstream snapshot.

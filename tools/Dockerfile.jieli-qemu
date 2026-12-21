@@ -1,0 +1,5 @@
+FROM --platform=linux/arm64 debian:bookworm-slim AS qemu
+RUN apt-get update && apt-get download qemu-user-static && dpkg-deb --fsys-tarfile qemu-user-static*.deb | tar -xf - ./usr/bin/qemu-x86_64-static && rm -f *.deb
+FROM --platform=linux/amd64 debian:bookworm-slim
+COPY --from=qemu /usr/bin/qemu-x86_64-static /usr/bin/qemu-x86_64-static
+ENTRYPOINT ["/usr/bin/qemu-x86_64-static"]
