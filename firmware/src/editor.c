@@ -18,7 +18,7 @@
 #define FELUCCA_INFO_NAME "AFTERBURNER"
 #endif
 #ifdef STRUDEL_DEVICE
-#define SPT_REVISION "-s24"
+#define SPT_REVISION "-s25"
 #else
 #define SPT_REVISION "-s1"
 #endif
@@ -405,6 +405,19 @@ static uint32_t ed_spt_slider_count(uint32_t t)
         k++;
     return k;
 }
+/* END accepts only patterns the panel can edit, or an empty track. */
+static int spt_up_end(uint32_t t, sp_error *err)
+{
+    if (spt_up_mine(t, err))
+        return -1;
+    if (spt_up_got != spt_up_len)
+        return spt_fail(err, 0, 0, "incomplete: ", (int32_t)spt_up_got, " bytes in of the length given at begin");
+    spt_up[spt_up_len] = 0;
+    if (!cp_accept(t, spt_up, spt_up_len))
+        return spt_fail(err, 0, 0, "PANEL PATTERN REQUIRED", -1, "");
+    return spt_try_load(t, spt_up, spt_up_len, err, 1);
+}
+
 static int ed_spt_handle(uint32_t cmd, const uint8_t *a, uint32_t na)
 {
     static const uint8_t NARGS[] = {3, 3, 1, 1, 3};      /* the bytes each takes (DATA: at least) */

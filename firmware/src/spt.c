@@ -1008,7 +1008,7 @@ static void spt_slider_turn(uint32_t t, uint32_t k, int32_t detents)
  * of any track, is dropped); DATA and END must be for its track, DATA at the offset where the bytes so far end, END
  * once BEGIN's length is in. A failed DATA or END ends the upload (BEGIN again). Main loop only (spt_load). */
 #define SPT_CHUNK_MAX 512u               /* bytes a DATA carries */
-static char spt_up[SPT_CODE_MAX] __attribute__((section(".pool")));
+static char spt_up[SPT_CODE_MAX + 1] __attribute__((section(".pool")));
 static uint32_t spt_up_tk;               /* the upload's track + 1; 0: none */
 static uint32_t spt_up_len, spt_up_got;  /* BEGIN's length, the bytes in so far */
 
@@ -1056,17 +1056,6 @@ static int spt_up_data(uint32_t t, uint32_t off, const uint8_t *b, uint32_t n, s
     spt_up_got = off + n;
     spt_up_tk = t + 1u;
     return 0;
-}
-
-/* END: track t plays the upload (spt_load; 0 bytes: cleared); 0 ok, -1 with err (wrong order, incomplete, the
- * compile error: the old pattern stays) */
-static int spt_up_end(uint32_t t, sp_error *err)
-{
-    if (spt_up_mine(t, err))
-        return -1;
-    if (spt_up_got != spt_up_len)
-        return spt_fail(err, 0, 0, "incomplete: ", (int32_t)spt_up_got, " bytes in of the length given at begin");
-    return spt_load(t, spt_up, spt_up_len, err);
 }
 
 /* -------------------------------------------------------------- saving --- */

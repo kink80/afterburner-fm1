@@ -63,8 +63,8 @@ static void cp_home_turn(int k,int delta)
 {
     cp_track *p=cp_get(song.sel);
     int key=p->pins.key[k];
-    if (p->locked || !key) {
-        ui_message(p->locked ? "NO SLIDER" : "SEQ  HOLD EDIT + KNOB");
+    if (!key) {
+        ui_message("SEQ  HOLD EDIT + KNOB");
         return;
     }
     int lane=pin_lane(key),slot=pin_slot(key),kind=pin_kind(key);
@@ -109,7 +109,7 @@ static const char *cp_pin_label(const cp_track *p,int key)
 static void cp_home_column(int k)
 {
     const cp_track *p=cp_get(song.sel);
-    int key=p->locked ? 0 : p->pins.key[k];
+    int key=p->pins.key[k];
     if (!key) {
         char label[]="K1";
         label[1]+=k;

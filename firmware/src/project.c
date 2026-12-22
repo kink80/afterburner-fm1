@@ -1001,9 +1001,17 @@ static int spt_obj_restore(uint32_t obj, uint32_t copy, uint32_t len)
     for (uint32_t t=0;t<NTRK;t++) if (spt_active(t)) spt_clear(t);
     for (uint32_t t=0;t<NTRK;t++) {
         uint32_t n=h.len[t];
-        if (n && (st_lread(obj,copy,at,st_buf,n) ||
-            spt_restore_track(t,(const char *)st_buf,n,h.nsl[t],t<4 ? h.sl[t] : more[t-4]))) rc=-1;
+        if (!n) continue;
+        int failed=st_lread(obj,copy,at,st_buf,n);
         at+=n;
+#ifdef FM1_PANEL_PATTERNS
+        /* The standalone storage harness has no panel decoder. On device
+         * leave an incompatible track empty and continue with the next one. */
+        _Static_assert(sizeof st_buf > SPT_CODE_MAX, "panel terminator");
+        st_buf[n]=0;
+        if (!failed && !cp_accept(t,(const char *)st_buf,n)) failed=1;
+#endif
+        if (failed || spt_restore_track(t,(const char *)st_buf,n,h.nsl[t],t<4 ? h.sl[t] : more[t-4])) rc=-1;
     }
     return rc;
 }

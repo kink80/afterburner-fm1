@@ -506,7 +506,7 @@ static void cp_mute(void)
 }
 static void cp_voice(int delta)
 {
-    if (!delta || drum_track(TSEL) || cp_get(song.sel)->locked) return;
+    if (!delta || drum_track(TSEL)) return;
     TSEL->p[P_VOICE]=clamp(TSEL->p[P_VOICE]+delta,V_POLY,V_UNISON);
     panic_req |= 1u<<song.sel;
     cp.notice[0]=0;
@@ -620,7 +620,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     if (cp.clear) {
         /* Consume encoder motion and keys without changing the target. */
         cp_track *target = cp_get(song.sel);
-        if (target->locked || target->version != cp.undo_version) cp.clear = 0;
+        if (target->version != cp.undo_version) cp.clear = 0;
         if (cp.clear && pressed == (1u << panel.btn[B_OCTUP])) cp_confirm_clear(target);
         if (CP_PRESS(B_SAVE)) ui.save_t0 |= 2u;  /* cancel only */
         if (pressed) cp.clear = 0;
@@ -675,7 +675,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     if (arp || seq || fx || scl || save==BT_HOLD) wrap.t0=wrap.count=0;
     if (arp && cp.page==CP_NOTES && zoom.depth) {
         cp_track *p=cp_get(song.sel);
-        if (!p->locked && p->version==cp_zoom_version) cp_zoom_out(p,&p->row[cp.lane]);
+        if (p->version==cp_zoom_version) cp_zoom_out(p,&p->row[cp.lane]);
         else zoom.depth=0;
         cp.notice[0]=cp.touch=0;
         return 1;
@@ -723,13 +723,13 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         if (preset) eng_list_step(preset);
     }
     cp_track *p = cp_get(song.sel);
-    if (cp.page==CP_LIST && !p->locked && !p->drum) {
+    if (cp.page==CP_LIST && !p->drum) {
         if (k[1] || k[2]) hm_link_edit(k[1],k[2]);
         cp_voice(k[3]);
     }
     /* Pick the lane before processing white keys from the same frame.
      * A selector by itself never writes a hit or creates an empty row. */
-    if (!mx_ui.on && p->drum && !p->locked && notes) {
+    if (!mx_ui.on && p->drum && notes) {
         for (i = 0; i < 27; i++) {
             if (!(notes & (1u << i)) || !key_black(i)) continue;
             notes &= ~(1u << i);
@@ -745,18 +745,13 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         }
     }
     cp_row *r = &p->row[cp.lane];
-    if (p->locked) wave_hold=pin_edit.held=0;
-    if (p->locked || p->version!=cp_zoom_version) zoom.depth=0;
-    if (p->locked || p->version != cp.undo_version) cp.can_undo = 0;
-    if (p->locked) {
-        cp.page = CP_LIST;
-        if (CP_PRESS(B_SEQ) || CP_PRESS(B_ARP) || CP_PRESS(B_EDIT)) cp_notice("UPLOADED CODE - READ ONLY");
-    }
+    if (p->version!=cp_zoom_version) zoom.depth=0;
+    if (p->version != cp.undo_version) cp.can_undo = 0;
     const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
-    if (p->locked || !mod || mod->shape!=MX_PAT || save==BT_HOLD) mx_ui.on=0;
+    if (!mod || mod->shape!=MX_PAT || save==BT_HOLD) mx_ui.on=0;
     if (nav.held) cp_solo(1);
-    if (p->locked || wrap.version!=p->version) wrap.count=0;
-    if (!p->locked && save!=BT_HOLD &&
+    if (wrap.version!=p->version) wrap.count=0;
+    if (save!=BT_HOLD &&
         ((cp.page==CP_NOTES && !zoom.depth) || (mx_ui.on && !mx_ui.depth))) {
         int action=cp_wrap_input(p,r,mx_ui.on ? mod : 0,pressed,notes,now,k);
         if (action==1) return 1;
@@ -772,7 +767,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         if (edit == BT_TAP) pressed |= 1u << panel.btn[B_EDIT];
         clear_lane = edit == BT_HOLD;
     } else cp.drum_edit_t0 = 0;
-    if (!p->locked && (clear_lane || (cp.page == CP_LIST && CP_PRESS(B_EDIT)))) {
+    if (clear_lane || (cp.page == CP_LIST && CP_PRESS(B_EDIT))) {
         cp.drum_edit_t0 = cp.touch = cp.notice[0] = 0;
         if (clear_lane ? r->len : p->used) {
             cp.clear = 1;
@@ -782,7 +777,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     }
     if (cp.page==CP_LIST && CP_PRESS(B_REC)) cp_mute();
     kb_lock = cp.page == CP_NOTES && !p->drum && !hm_mode(song.sel) ? KB_NOTES : 1;
-    if (p->locked || cp_muted(song.sel, cp.lane)) preview_req = 0;
+    if (cp_muted(song.sel, cp.lane)) preview_req = 0;
     if (sel || preset || pressed || notes || cp.page == CP_LIST) cp.touch = 0;
     for (i = 0; i < 4; i++) if (k[i]) {
         cp.touch = i+1;
@@ -857,7 +852,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     if (cp.page != CP_CHAIN || pressed || sel || preset || k[0] || k[1] || k[2] || k[3]) cp.more = 0;
     if (cp.page != CP_CHAIN || !cp_count(r) || notes || k[0] || k[1] || k[2] || k[3]) cp.overview = 0;
     else if (cp.overview && cp.slot>=cp_count(r)) cp.slot=cp_count(r)-1;
-    if (cp.page == CP_LIST && (save != BT_HOLD || p->locked)) return 1;
+    if (cp.page == CP_LIST && save != BT_HOLD) return 1;
     if (cp.page==CP_NOTES && !zoom.depth && CP_PRESS(B_LFO)) {
         cp.notice[0]=cp.touch=0;
         cp_zoom_version=p->version;
@@ -1046,7 +1041,7 @@ static uint32_t cp_leds(uint32_t *mid)
         uint32_t i = key_place(j);
         if (key_black(j)) {
             if (cp.page==CP_CHAIN && !p->drum && i<CP_NOPS-CP_ADD && r->ops[cp.slot].type==CP_ADD+i) mask |= 1u<<j;
-            if (p->drum && !p->locked && i < NLANE) {
+            if (p->drum && i < NLANE) {
                 if (i == cp.lane || (drums & (1u << i))) mask |= 1u << j;
                 else if (p->row[i].len && !cp_muted(song.sel, i)) *mid |= 1u << j;
             }
@@ -1150,10 +1145,10 @@ static void cp_list(void)
         sound_name(&trk[t],b);
         cv_free_text(35,0,&AF_S,p->drum ? "DRUMS" : b,sel ? T_THEME : T_TEXT,bg,83);
         if (trk[t].p[P_MUTE]) cv_text_on(119,0,&AF_S,"M",T_ACCENT,bg);
-        if (!p->locked && hm_mode(t)) {
+        if (hm_mode(t)) {
             cv_text_r(228,0,&AF_S,hm_modes[hm_mode(t)],T_THEME,bg);
-        } else if (p->locked || !p->used) {
-            cv_text_r(228,0,&AF_S,p->locked ? "CODE" : "EMPTY",T_MID,bg);
+        } else if (!p->used) {
+            cv_text_r(228,0,&AF_S,"EMPTY",T_MID,bg);
         } else {
             int n = p->drum ? NLANE : r->len < CP_PAGE ? r->len : CP_PAGE;
             for (int j = 0; j < n; j++) {
@@ -1172,8 +1167,8 @@ static void cp_list(void)
     }
     const cp_track *p = cp_get(song.sel);
     cv_begin(240,42,T_BG);
-    if (p->drum && !p->locked) cp_kit_strip(p,1);
-    else cv_text_in(0,12,240,&AF_S,p->locked ? "UPLOADED CODE - READ ONLY" :
+    if (p->drum) cp_kit_strip(p,1);
+    else cv_text_in(0,12,240,&AF_S,
                     "ALGO  PART    PRESETS  SOUND",T_MID,T_BG);
     cv_blit(0,150);
 }
@@ -1523,7 +1518,7 @@ static void cp_browser(const cp_track *p, const cp_row *r)
     if (cp.clear) { cp_clear_prompt(p); return; }
     cv_begin(240,48,T_BG);
     cv_rect(8,0,224,1,T_LINE);
-    if (list && !p->drum && !p->locked) {
+    if (list && !p->drum) {
         const char *engine=ENGINES[TSEL->eng_req]->name;
         cp_knob(0,"ENGINE",text_w(&AF_S,engine)>50 ? "K1" : engine,0);
         cp_knob(1,"FOLLOW",hm_modes[hm_mode(song.sel)],0);
@@ -1536,7 +1531,7 @@ static void cp_browser(const cp_track *p, const cp_row *r)
                     cp.overview ? "SELECT  FX    OCT-/+  ROW" :
                     !r->len ? "ARP  ENTER NOTES FIRST" : p->drum ? "TAP A WHITE KEY TO ADD" :
                     "B1 ADD  B2 UNI  B3 VIB  B4 PITCH";
-    const char *z = list ? p->drum && !p->locked ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
+    const char *z = list ? p->drum ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
                     cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "WHITE  ADD    ENV  MORE FX";
     cv_text_in(0,6,240,&AF_S,a,T_TEXT,T_BG);
     cv_text_in(0,26,240,&AF_S,z,T_MID,T_BG);
@@ -1650,11 +1645,11 @@ static int cp_draw(void)
     int grey = ux.mono;
     if (grey) palette_set(3);
     const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
-    if (wrap.count && wrap.version==p->version && !p->locked &&
+    if (wrap.count && wrap.version==p->version &&
         (cp.page==CP_NOTES || (mx_ui.on && mod && mod->shape==MX_PAT)))
         cp_wrap_view(p,r,mx_ui.on ? mod : 0);
-    else if (mx_ui.on && mod && mod->shape==MX_PAT && !p->locked) mx_draw(p,&r->ops[cp.slot],mod);
-    else if (pin_edit.held && !p->locked) cp_assign_view(p);
+    else if (mx_ui.on && mod && mod->shape==MX_PAT) mx_draw(p,&r->ops[cp.slot],mod);
+    else if (pin_edit.held) cp_assign_view(p);
     else if (cp.page == CP_HARMONY) hm_view();
     else if (cp.page == CP_NOTES) cp_notes_view(p,r);
     else if (cp.page == CP_RHYTHM) cp_rhythm_view(p,r);
@@ -1710,7 +1705,7 @@ static void cp_home(void)
     int muted = cp_muted(t,lane);
     int hot = ui.hot_t && ui.hot_col < 4 && focus_value[0];
     fmt_int(b,r->len);
-    const char *value = muted ? "MUTE" : p->locked ? "CODE" : r->len ? b : "EMPTY";
+    const char *value = muted ? "MUTE" : r->len ? b : "EMPTY";
     const char *unit = value == b ? r->len == 1 ? "STEP" : "STEPS" : "";
     if (hot) {
         str_cpy(b,focus_value,focus_digits+1);
@@ -1746,11 +1741,7 @@ static void cp_home(void)
 
     int h = graph_h();
     cv_begin(240,h,T_BG);
-    if (p->locked) {
-        home_code_line(b,sizeof b);
-        cv_free_text(8,8,&AF_M,b,T_TEXT,T_BG,224);
-        cv_text(8,34,&AF_S,"UPLOADED CODE - READ ONLY",T_MID);
-    } else if (!p->used) {
+    if (!p->used) {
         const char *keys[] = {"ARP","SEQ","FX","SCL"};
         const char *pages[] = {p->drum ? "DRUMS" : "NOTES","RHYTHM","EFFECTS","HARMONY"};
         for (int i = 0; i < 4; i++) {

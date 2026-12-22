@@ -79,6 +79,9 @@ static void fl_plain_window_init(void) {}
 #define FL_FAR(fn) (fn)
 #include "../firmware/src/storage.c"
 #include "../firmware/src/upreset.c"
+#ifdef TEST_PANEL_RESTORE
+#include "../firmware/src/ui_pattern.c"
+#endif
 #include "../firmware/src/project.c"
 
 enum { ED_BACKUP_LIST = 65, ED_BACKUP_GET, ED_BACKUP_PUT };
@@ -870,6 +873,19 @@ static void drop_test(void)
 int main(void)
 {
     host_tracks_init();
+#ifdef TEST_PANEL_RESTORE
+    /* Put a raw track between two panel tracks, then load via flash. */
+    static const char pattern[] = "// FM1 NOTES 1\n// 0 2 0 16 0 2 0 0 1 0 0 1 0 0 1 bars=1\nnote(\"48 50\")";
+    reset();
+    CHECK(!load(0,pattern) && !load(1,"note(62)") && !load(2,pattern), "seed mixed project");
+    CHECK(!project_save(2), "save mixed project");
+    clear_all();
+    project_load(2);
+    CHECK(cp_get(0)->used==2 && !spt_active(1) && !cp_get(1)->used &&
+          cp_get(2)->used==2, "skip unsupported track and retain both editable neighbors");
+    if (!fails) printf("panel-only project restore passed\n");
+    return !!fails;
+#endif
 #ifdef STRUDEL_DEVICE
     reset();
     simulated_jedec = 0x856014u;

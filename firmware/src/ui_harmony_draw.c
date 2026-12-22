@@ -52,9 +52,9 @@ static void hm_view(void)
     cv_text(8,32,&AF_S,b,T_THEME);
     sound_name(TSEL,name);
     cv_free_text(29,32,&AF_S,name,T_TEXT,T_BG,93);
-    cv_text_r(232,32,&AF_S,drum_track(TSEL) ? "DRUMS" : cp_get(t)->locked ? "CODE" :
+    cv_text_r(232,32,&AF_S,drum_track(TSEL) ? "DRUMS" :
               n ? hm_modes[hm_mode(t)] : "ABS",T_THEME,T_BG);
-    if (!drum_track(TSEL) && !cp_get(t)->locked) cv_text(131,32,&AF_S,"HOLD",T_MID);
+    if (!drum_track(TSEL)) cv_text(131,32,&AF_S,"HOLD",T_MID);
     const char *msg=cp_message();
     cv_free_text(8,56,&AF_S,*msg ? msg : hm_scales ? "SCL  CHORDS     HOLD  FOLLOW" :
                  "SCL  SCALES     HOLD  FOLLOW",*msg ? T_ACCENT : T_MID,T_BG,224);
@@ -77,7 +77,7 @@ static void hm_follow_view(void)
 {
     int t=song.sel, mode=hm_mode(t);
     const cp_track *p=cp_get(t);
-    int fixed=p->drum || p->locked;
+    int fixed=p->drum;
     static const char *const description[]={
         "Written pitches", "Semitones from root", "Degrees of the scale",
         "Chord tones", "Full chord", "Shell voicing"
@@ -93,7 +93,7 @@ static void hm_follow_view(void)
     }
     cv_blit(0,0);
     cv_begin(240,80,T_BG);
-    cv_free_text(8,3,&AF_M,fixed ? p->drum ? "Drums" : "Uploaded code" : description[mode],T_TEXT,T_BG,224);
+    cv_free_text(8,3,&AF_M,fixed ? "Drums" : description[mode],T_TEXT,T_BG,224);
     cv_free_text(8,30,&AF_S,fixed ? "MELODIC PATTERNS ONLY" :
         mode>=HM_FULL && TSEL->p[P_VOICE]!=V_POLY ? "K4  SET VOICE TO POLY" :
         "SELECT  MODE    ALGO  PART",T_THEME,T_BG,224);

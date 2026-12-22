@@ -37,7 +37,7 @@ static void hm_audition(int pos, int mode, int degree)
 static void hm_link_edit(int delta, int oct)
 {
     int t=song.sel;
-    if (drum_track(TSEL) || cp_get(t)->locked) {
+    if (drum_track(TSEL)) {
         cp_notice("MELODIC PATTERNS ONLY");
         return;
     }

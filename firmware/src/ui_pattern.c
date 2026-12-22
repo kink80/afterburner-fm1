@@ -5,6 +5,7 @@
  * Only accept a document that regenerates byte for byte: never rewrite an
  * uploaded expression the panel does not fully understand. */
 
+#define FM1_PANEL_PATTERNS 1
 #define CP_PAGE 16
 #define CP_EUCLID_MAX 256   /* strudel/src/pattern.c euclid_structure */
 /* Each element needs at least a token and a separator (the wrapper more
@@ -64,7 +65,7 @@ typedef struct {
     cp_pins pins;
     uint16_t used;
     uint16_t version;
-    uint8_t valid, drum, locked;
+    uint8_t valid, drum, locked;  /* locked records a failed decode for host diagnostics only */
 } cp_track;
 /* Resize in a separate buffer so even a failed compile cannot disturb
  * adjacent lanes. These buffers stay off the audio and firmware stacks. */
@@ -462,21 +463,33 @@ static void cp_reset_row(cp_row *r)
     r->rate = 2;
     for (i = 0; i < CP_OPS; i++) r->ops[i].length = r->ops[i].every = 1;
 }
+static void cp_reset_track(cp_track *p, int drum)
+{
+    memset(p, 0, sizeof *p);
+    p->drum = (uint8_t)drum;
+    for (int i = 0; i < NLANE; i++) cp_reset_row(&p->row[i]);
+}
+
+/* The caller supplies a terminated buffer. Reuse the main-loop cache as
+ * scratch, leaving it invalid until cp_get reads the published track. */
+static int cp_accept(uint32_t t, const char *src, uint32_t len)
+{
+    cp_reset_track(&cp_cache, drum_track(&trk[t]));
+    return !len || (cp_read(&cp_cache, src) && cp_size == len);
+}
+
 static cp_track *cp_get(uint32_t t)
 {
     cp_track *p = &cp_cache;
-    int i, d = drum_track(&trk[t]);
+    int d = drum_track(&trk[t]);
     if (!p->valid || cp_cached_track != t || p->version != spt_sw_ver[t] || p->drum != d) {
+        if (!cp_accept(t, spt_source(t), spt_len[t])) {
+            cp_reset_track(p, d);
+            p->locked = 1;
+        }
         cp_cached_track = t;
-        p->used = 0;
-        memset(p->cells, 0, sizeof p->cells);
-        for (i = 0; i < NLANE; i++) cp_reset_row(&p->row[i]);
-        p->drum = (uint8_t)d;
         p->version = spt_sw_ver[t];
         p->valid = 1;
-        p->locked = !cp_read(p, spt_source(t));
-        if (p->locked)
-            for (i = 0; i < NLANE; i++) cp_reset_row(&p->row[i]);
     }
     return p;
 }

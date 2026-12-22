@@ -1,11 +1,13 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.6.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.6.0-s24` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.7.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.7.0-s25` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
 ## Before installing
+
+> **Upgrading from 0.6.0 or earlier** — Tracks that previously displayed CODE load empty in 0.7.0. Saving over the project writes those tracks as empty. Keep the original expressions elsewhere and convert them into editable steps and FX before importing them again.
 
 > **Switching firmware can erase user data.** On one physical FM-1, the 0.1.0 release installed from Felucca + Strudel s19 and retained all four saved projects with their patterns. After switching to stock V15 and installing 0.1.0 again, slot D was empty, the saved pattern data for all four slots and all three user samples were gone, and settings had changed. A visible project name does not guarantee its patterns survived.
 >
@@ -37,8 +39,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.6.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.6.0).
+Download the matching **source archive**, **afterburner-0.7.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.7.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -51,13 +53,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.6.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.7.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.6.0.fwsc
+python tools/fm1_install.py afterburner-0.7.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -102,8 +104,7 @@ out any new work and check the sizes of USR1–3.
 | HOME | Leave the composer |
 
 Six parts share eight voices. Each part can use 2,000 bytes of pattern text,
-including all its drum lanes. The project holds 8,000 bytes in total, or
-7,968 if uploaded code on T5 or T6 uses sliders.
+including all its drum lanes. The project holds 8,000 bytes in total.
 
 Compiled patterns share 64 KiB. Each can use up to 16 KiB. Shortening or
 clearing one immediately frees space for the others. If you see **PATTERN
@@ -111,15 +112,16 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s24 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s25 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
 or ADD. Use 0.3.0 or later for chance on a whole group. Use 0.4.0 or later
-for patterns with automated DETUNE, UNISON, VIBRATO or PITCH. Earlier
-versions may open these patterns as read-only code or skip their effects.
-Uploaded patterns using [`.rib()`, `.ribbon()` or `.beat()`](STRUDEL.md#ribbon-loops-and-beats-in-uploaded-code) require 0.5.0 or later.
-Use 0.6.0 or later for [groove, slices and note repeats](STRUDEL.md#groove-slices-and-note-repeats) in uploaded code.
+for patterns with automated DETUNE, UNISON, VIBRATO or PITCH.
+
+**Importing patterns in this build** requires [editable panel data](STRUDEL.md#editable-patterns).
+Convert source expressions to note or drum steps, effects and knob assignments
+before transfer. Old tracks containing only expressions load empty.
 
 To fit all six instruments, hardware delay is capped at about 500 ms
 (previously 743 ms). The legacy slicer buffer is 23 ms per part
@@ -166,7 +168,7 @@ key 1 reverses a pattern.
 **SCL** is marked **SEL** on some panels, between FX and ENV. Hold it to change the selected
 part's follow mode with K2 or SELECT. K1 or ALGO selects a part, K3
 changes octave and K4 sets the voice mode. Release to return to the
-previous view. Drums and uploaded code keep their original pitches.
+previous view. Drums keep their original pitches.
 
 Tap **FX** to edit the pattern chain. Tap again to switch between the
 selected effect and the overview. Hold **FX** to solo the current part or
@@ -187,8 +189,7 @@ to apply or **EDIT** to cancel. Hold **LFO** for detailed editing.
 
 Each instrument has four Home knobs. Blank slots stay idle. A kit shares
 four slots across its drum lanes. The sound itself stays editable on the
-sound pages. HOME LEVELS keeps the first four levels, and uploaded
-code keeps its `slider()` controls.
+sound pages. HOME LEVELS keeps the first four levels.
 
 1. From Home tap **SEQ** for Rhythm or **FX** for Pattern FX.
    Select an existing effect, or add one with a white key.
@@ -390,7 +391,7 @@ Selecting a new preset replaces the current chord sequence.
 FOLLOW, K3 shifts the register by up to two octaves and K4 selects the
 instrument's voice mode. Use POLY for FULL and SHELL. When Harmony is
 first set up, empty melodic parts start in ROOT. Existing lines stay ABS
-until linked. Drums are independent. Standard custom uploads play as written.
+until linked. Drums are independent.
 
 | FOLLOW | What a key does |
 | --- | --- |
@@ -408,7 +409,7 @@ synth voices, and the scheduler accepts up to 16 notes per part per
 sixteenth of a bar. Reduce stacked voices or repeats if notes drop.
 
 Harmony is stored with the project, separately from the six pattern
-sources. A code-only export does not include it. Use s12 or later to
+sources. A single-track export does not include it. Use s12 or later to
 load projects with scale overrides or grouped steps. Earlier Harmony projects open with AUTO scales. Projects without Harmony still use
 the previous format. This feature does not add the Strudel JavaScript
 functions `chord()` or `.voicing()` to the upload parser.
@@ -426,7 +427,7 @@ The map shows the written pattern before effects. Longer phrases fit into
 16 columns. For kits, each of the eight rows spans its own pattern length.
 The selected drum is orange. Below the map are the bar count, Euclidean
 rhythm if set, FX count and the first eight effects in order. A line through
-an effect means bypassed. For custom code, HOME shows the first line.
+an effect means bypassed.
 
 LARGE keeps the top readout and map. TRACKS and LEVELS keep their mixer
 controls. On Notes, the step number, pitch and knob values follow your
@@ -698,8 +699,7 @@ Drum rows can use keys 1–7, 9, 10, 12–14 and 16. Extra voices and repeats sh
 voice and event limits. Both banks share the same 32 slots per row.
 
 Use s14 or later for PAN, VOL and waveform controls. CRUSH, DRIVE and
-TREM run in the FM-1 panel's audio chain. The uploaded code functions
-`.crush()`, `.distort()` and `.tremolo()` still have no audio effect.
+TREM run in the FM-1 panel's audio chain.
 
 #### Filters and stack controls
 
@@ -747,16 +747,16 @@ more than 16 effects needs s5 or later for panel editing. Extended chains store 
 settings in the row comment and use the local everyFor function for multi-cycle
 windows. Older firmware may treat them as read-only or reject them.
 
-### Shell chord example for uploaded code
+### Shell chord example
 
-On a polyphonic melodic part, the following plays Dm7, G7 and Cmaj7, one
-chord per cycle. Each bracket groups a bass note and two guide tones.
-The three notes share a start time. This uses numeric note stacks. The panel
-treats this custom source as read-only.
+On a polyphonic melodic part, create three steps spanning three bars.
+Stack the three MIDI notes in each step to play one shell voicing per bar.
 
-```js
-note("<[50,65,72] [43,65,71] [48,64,71]>")
-```
+| Bar | Chord | Notes |
+| --- | --- | --- |
+| 1 | Dm7 | 50, 65, 72 |
+| 2 | G7 | 43, 65, 71 |
+| 3 | Cmaj7 | 48, 64, 71 |
 
 ## Rebuild and test
 

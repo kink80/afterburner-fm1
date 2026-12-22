@@ -865,30 +865,9 @@ static void span_slider(const card_span_t *sp, int32_t v, char *val)
     s.value = (int32_t)(s.min + spt_detent(&s) * ((int64_t)v * n / (sp->hi ? sp->hi : 1)));
     slider_fmt(&s, val);
 }
-/* the fork: HOME on a pattern track: the selected track's code's first line (lines of blanks skipped, a tab as a space,
- * at most n - 1 characters: more than the footer holds); "" none */
-static void home_code_line(char *b, uint32_t n)
-{
-    uint32_t len, i = 0, k = 0, st;
-    const char *c = spt_code(song.sel, &len);
-    b[0] = 0;
-    while (i < len) {
-        for (st = i; i < len && (c[i] == ' ' || c[i] == '\t'); i++)
-            ;
-        if (i < len && c[i] != '\n')
-            break;
-        i++;                                           /* (a line of blanks) */
-    }
-    if (i >= len)
-        return;
-    for (i = st; i < len && c[i] != '\n' && k + 1u < n; i++)
-        b[k++] = c[i] == '\t' ? ' ' : c[i];
-    b[k] = 0;
-}
-
 static void draw_foot(void)
 {
-    char s[48], pn[16], ti[20], ln[24], code[64];
+    char s[48], pn[16], ti[20], ln[24];
     const track_t *t = TSEL;
     uint32_t sig;
     const page_t *pg = cur_page();
@@ -921,16 +900,8 @@ static void draw_foot(void)
         ml_line(ln);
         sig += str_hash(0x1EA2u, ln);
     }
-    code[0] = 0;
-    if (ui.home)                                          /* the fork: a pattern track's code (its first line) */
-        home_code_line(code, sizeof code);
-    int info = !code[0] || str_eq(code, "// FM1 DRUM 1") || str_eq(code, "// FM1 NOTES 1");
     int focus = ui.hot_t && ui.hot_col < 4 && focus_value[0] && !ui.ml.on && !act_cols();
     if (focus) sig = str_hash(str_hash(sig+753u,focus_label),focus_value);
-    if (info)
-        str_cpy(code, "ARP  NOTES    SEQ  RHYTHM", sizeof code);
-    if (code[0])
-        sig = str_hash(sig + 0x5C0Du, code);
     if (!ui.force && sig == ui.foot_sig)
         return;
     ui.foot_sig = sig;
@@ -945,10 +916,10 @@ static void draw_foot(void)
         cv_blit(0,Y_FOOT);
         return;
     }
-    if (info && !help && !act_cols() && !ui.ml.on) {
+    if (!help && !act_cols() && !ui.ml.on) {
         cv_free_text(8,0,&AF_M,pn,T_TEXT,T_BG,218-text_w(&AF_S,ti));
         cv_text_r(232,2,&AF_S,ti,T_THEME,T_BG);
-        cv_free_text(8,21,&AF_S,ui.home ? code : ename,T_MID,T_BG,224);
+        cv_free_text(8,21,&AF_S,ui.home ? "ARP  NOTES    SEQ  RHYTHM" : ename,T_MID,T_BG,224);
         cv_blit(0,Y_FOOT);
         return;
     }
@@ -973,9 +944,6 @@ static void draw_foot(void)
         int32_t kw = kh_w(KC_OCTUP, "DONE");
         cv_free_text(8, 2, &AF_S, ln, T_ACCENT, T_BG, 232 - kw - 8 - 8);
         cv_key_row(232 - kw, 232, 2, &kh, 1, 1u, T_BG);
-    } else if (code[0]) {                  /* the fork: row 1 on a pattern track's HOME, its code's first
-                                                       * line (its steps are silent) */
-        cv_free_text(8, 2, &AF_S, code, T_TEXT, T_BG, 224);
     }
     {   /* row 2: engine icon + name, sound, page title at the right with its icon before it (MIXER, PHRASES, SONG,
          * AUTOMATION); icons: their ink on the names' capitals */
