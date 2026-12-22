@@ -73,6 +73,20 @@ static int map_word(mapc_t *m, node_t *slot, node_hdr *h, const value_t *v)
     return 0;
 }
 
+/* Played children follow the arguments. Keep control renaming, sharing
+ * detection and the played-fields walk on the same side of that boundary. */
+static uint32_t first_played(const node_hdr *h)
+{
+    switch (h->kind) {
+    case N_FASTCAT: case N_SLOWCAT: case N_STACK: case N_CHOOSE: return 0;
+    case N_EVERY: return 1;   /* count, pattern, transformed pattern */
+    case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: case N_SEGMENT: case N_DEGRADE: case N_POLY:
+    case N_PLY: case N_ITER: case N_MASK: case N_BIND: case N_COMPRESS: case N_REPEAT: case N_REV:
+    case N_EUCLID: case N_RIBBON: case N_BEAT: return h->nkids - 1u;
+    default: return h->nkids;   /* literal, generated or computed values */
+    }
+}
+
 static int map_node(mapc_t *m, node_t *slot, uint32_t depth)
 {
     node_hdr *h = node_at(m->p, *slot);
@@ -100,20 +114,6 @@ static int map_node(mapc_t *m, node_t *slot, uint32_t depth)
         return 0;
     }
     case N_SILENCE: return 0;
-    case N_FASTCAT: case N_SLOWCAT: case N_STACK: case N_CHOOSE:
-        for (uint32_t i = 0; i < h->nkids; i++)
-            if (map_node(m, &h->kid[i], depth + 1)) return -1;
-        return 0;
-    case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: case N_SEGMENT: case N_DEGRADE: case N_POLY:
-    case N_PLY: case N_ITER: case N_MASK: case N_BIND:
-        return map_node(m, &h->kid[1], depth + 1);
-    case N_COMPRESS: case N_REPEAT: case N_REV:
-        return map_node(m, &h->kid[0], depth + 1);
-    case N_EUCLID:
-        return map_node(m, &h->kid[h->nkids - 1], depth + 1);
-    case N_EVERY:
-        if (map_node(m, &h->kid[1], depth + 1)) return -1;
-        return map_node(m, &h->kid[2], depth + 1);
     case N_SIGNAL: case N_SLIDER: case N_IRAND: case N_RANGE: case N_RANGESEQ:
         if (h->aux) return map_fail(m, ": the pattern already holds controls");
         h->aux = (uint8_t)m->to;
@@ -121,22 +121,9 @@ static int map_node(mapc_t *m, node_t *slot, uint32_t depth)
     case N_RENAME:
         return map_fail(m, ": the pattern already holds controls");
     default:
-        return map_fail(m, ": internal: node kind not handled");
-    }
-}
-
-/* Whether map_node follows kid i of h (a pattern it plays), as its switch does. Kinds it
- * wraps (N_PARAM, N_BOUND, N_OP, N_TONAL), makes values in (signals) or rejects follow none. */
-static int kid_played(const node_hdr *h, uint32_t i)
-{
-    switch (h->kind) {
-    case N_FASTCAT: case N_SLOWCAT: case N_STACK: case N_CHOOSE: return 1;
-    case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: case N_SEGMENT: case N_DEGRADE: case N_POLY:
-    case N_PLY: case N_ITER: case N_MASK: case N_BIND: return i == 1;
-    case N_COMPRESS: case N_REPEAT: case N_REV: return i == 0;
-    case N_EUCLID: return i + 1 == h->nkids;
-    case N_EVERY: return i >= 1;
-    default: return 0;
+        for (uint32_t i = first_played(h); i < h->nkids; i++)
+            if (map_node(m, &h->kid[i], depth + 1)) return -1;
+        return 0;
     }
 }
 
@@ -157,8 +144,8 @@ static int sh_played(sp_part *p, node_t n, uint32_t depth)
     if (h->mark & SH_PLAYED) return 0;
     if (depth >= SP_MAX_NEST) return 1;
     h->mark |= SH_PLAYED;
-    for (uint32_t i = 0; i < h->nkids; i++)
-        if (kid_played(h, i) && sh_played(p, h->kid[i], depth + 1)) return 1;
+    for (uint32_t i = first_played(h); i < h->nkids; i++)
+        if (sh_played(p, h->kid[i], depth + 1)) return 1;
     return 0;
 }
 
@@ -180,8 +167,9 @@ static int sh_scan(sp_part *p, node_t n, uint32_t depth)
     if (h->mark & SH_SEEN) return 0;
     if (depth >= SP_MAX_NEST) return 1;
     h->mark |= SH_SEEN;
+    uint32_t first = first_played(h);
     for (uint32_t i = 0; i < h->nkids; i++)
-        if (kid_played(h, i) ? sh_scan(p, h->kid[i], depth + 1) : sh_other(p, h->kid[i], depth + 1)) return 1;
+        if (i >= first ? sh_scan(p, h->kid[i], depth + 1) : sh_other(p, h->kid[i], depth + 1)) return 1;
     return 0;
 }
 
@@ -232,22 +220,6 @@ static uint16_t pf_node(pf_t *w, node_t n, uint32_t depth)
         if (w->lit && w->lit(w->ctx, node_payload(h))) w->stop = 1;
         f = val_fields(node_payload(h));
         break;
-    case N_FASTCAT: case N_SLOWCAT: case N_STACK: case N_CHOOSE:
-        for (uint32_t i = 0; i < h->nkids; i++) f |= pf_node(w, h->kid[i], depth + 1);
-        break;
-    case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: case N_SEGMENT: case N_DEGRADE: case N_POLY:
-    case N_PLY: case N_ITER: case N_MASK: case N_BIND:
-        f = pf_node(w, h->kid[1], depth + 1);
-        break;
-    case N_COMPRESS: case N_REPEAT: case N_REV:
-        f = pf_node(w, h->kid[0], depth + 1);
-        break;
-    case N_EUCLID:
-        f = pf_node(w, h->kid[h->nkids - 1], depth + 1);
-        break;
-    case N_EVERY:
-        f = (uint16_t)(pf_node(w, h->kid[1], depth + 1) | pf_node(w, h->kid[2], depth + 1));
-        break;
     case N_SIGNAL: case N_SLIDER: case N_IRAND: case N_RANGE: case N_RANGESEQ:
         f = h->aux ? h->aux : V_NUM;
         break;
@@ -266,10 +238,13 @@ static uint16_t pf_node(pf_t *w, node_t n, uint32_t depth)
             if (k & V_CONTROLS) f |= (uint16_t)((k & V_CONTROLS & ~V_N) | V_NOTE);
         }
         break;
-    case N_SILENCE:
-        break;
-    default:   /* N_PARAM, N_BOUND */
+    case N_PARAM: case N_BOUND:
         f = PF_UNKNOWN;
+        break;
+    default:
+        for (uint32_t i = first_played(h); i < h->nkids; i++)
+            f |= pf_node(w, h->kid[i], depth + 1);
+        break;
     }
     h->mark = (uint16_t)(PF_MARK | f);
     return f;
@@ -479,6 +454,8 @@ static node_t b_ply(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (v
 static node_t b_iter(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_iter(p, a[0].pat, self); }
 static node_t b_struct(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_struct(p, a[0].pat, self); }
 static node_t b_mask(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_mask(p, a[0].pat, self); }
+static node_t b_ribbon(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_pair_args(p, N_RIBBON, a[0].pat, a[1].pat, self); }
+static node_t b_beat(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_pair_args(p, N_BEAT, a[0].pat, a[1].pat, self); }
 static node_t b_euclid(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_euclid(p, a[0].pat, a[1].pat, 0, self); }
 static node_t b_euclid_rot(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_euclid(p, a[0].pat, a[1].pat, a[2].pat, self); }
 
@@ -656,6 +633,9 @@ static const func_t funcs[] = {
     VAR("layer", A_FUNC, 0, b_layer),
     {"struct", 1, {A_PAT}, 1, b_struct},
     {"mask", 1, {A_PAT}, 1, b_mask},
+    {"rib", 2, {A_PAT, A_PAT}, 1, b_ribbon},
+    {"ribbon", 2, {A_PAT, A_PAT}, 1, b_ribbon},
+    {"beat", 2, {A_PAT, A_PAT}, 1, b_beat},
     {"euclid", 2, {A_PAT, A_PAT}, 1, b_euclid},
     {"euclidRot", 3, {A_PAT, A_PAT, A_PAT}, 1, b_euclid_rot},
     {"euclidrot", 3, {A_PAT, A_PAT, A_PAT}, 1, b_euclid_rot},

@@ -298,11 +298,16 @@ node_t n_poly(sp_part *p, node_t steps, sp_time weight, node_t pat)
     return timed(p, N_POLY, k, 2, &weight, 1);
 }
 
+node_t n_pair_args(sp_part *p, uint8_t kind, node_t a, node_t b, node_t pat)
+{
+    node_t k[3] = {a, b, pat};
+    return list(p, kind, k, 3);
+}
+
 node_t n_euclid(sp_part *p, node_t pulses, node_t steps, node_t rotation, node_t pat)
 {
     node_t k[4] = {pulses, steps, rotation, pat};
-    if (!rotation) k[2] = pat;
-    return timed(p, N_EUCLID, k, rotation ? 4 : 3, 0, 0);
+    return rotation ? list(p, N_EUCLID, k, 4) : n_pair_args(p, N_EUCLID, pulses, steps, pat);
 }
 
 node_t n_rangeseq(sp_part *p, node_t from, node_t to)
@@ -428,6 +433,21 @@ haps_t pure_haps(qctx_t *q, const value_t *v, span_t s)
     return r;
 }
 
+/* Strudel's _early: query time + t, hap time - t */
+static SP_NOINLINE haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s)
+{
+    haps_t r = {scratch_mark(), 0};
+    int e = 0;
+    s.b = rat_add(s.b, t, &e);
+    s.e = rat_add(s.e, t, &e);
+    sp_time back = rat_sub(ZERO, t, &e);
+    if (e) { q_fail(q, MSG_OVERFLOW); return r; }
+    r = query(q, n, s);
+    haps_time(r, back, 0, &e);
+    if (e) q_fail(q, MSG_OVERFLOW);
+    return r;
+}
+
 /* slowcat: split at cycles; cycle c plays pattern c mod k, shifted so that
  * each pattern's own cycles are not skipped (Strudel's offset) */
 static SP_NOINLINE haps_t q_slowcat(qctx_t *q, node_t n, span_t s)
@@ -437,22 +457,14 @@ static SP_NOINLINE haps_t q_slowcat(qctx_t *q, node_t n, span_t s)
     haps_t acc = {scratch_mark(), 0};
     cycles_t c;
     span_t piece;
-    int e = 0;
     if (k == 0) return acc;
     cycles_init(&c, s);
-    while (!e && cycles_next(q, &c, &piece)) {
+    while (cycles_next(q, &c, &piece)) {
         int64_t sam = rat_floor(piece.b).num;
         int64_t i = sam % k, fl = sam / k;
         if (i < 0) { i += k; fl--; }
-        sp_time off = {sam - fl, 1};   /* begin.floor() - (begin / k).floor() */
-        piece.b = rat_sub(piece.b, off, &e);
-        piece.e = rat_sub(piece.e, off, &e);
-        if (e) break;
-        haps_t r = query(q, h->kid[i], piece);
-        haps_time(r, off, 0, &e);
-        settle(&acc, r);
+        settle(&acc, q_early(q, (sp_time){fl - sam, 1}, h->kid[i], piece));
     }
-    if (e) q_fail(q, MSG_OVERFLOW);
     return acc;
 }
 
@@ -468,21 +480,6 @@ static SP_NOINLINE haps_t q_fast(qctx_t *q, sp_time f, qfn fn, node_t n, span_t 
     if (e) { q_fail(q, MSG_OVERFLOW); return r; }
     r = fn(q, n, s);
     haps_time(r, inv, 1, &e);
-    if (e) q_fail(q, MSG_OVERFLOW);
-    return r;
-}
-
-/* Strudel's _early: query time + t, hap time - t */
-static SP_NOINLINE haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s)
-{
-    haps_t r = {scratch_mark(), 0};
-    int e = 0;
-    s.b = rat_add(s.b, t, &e);
-    s.e = rat_add(s.e, t, &e);
-    sp_time back = rat_sub(ZERO, t, &e);
-    if (e) { q_fail(q, MSG_OVERFLOW); return r; }
-    r = query(q, n, s);
-    haps_time(r, back, 0, &e);
     if (e) q_fail(q, MSG_OVERFLOW);
     return r;
 }
@@ -598,13 +595,8 @@ static SP_NOINLINE haps_t q_repeat(qctx_t *q, node_t n, span_t s)
     cycles_init(&c, s);
     while (!e && cycles_next(q, &c, &piece)) {
         sp_time cyc = rat_floor(piece.b);
-        sp_time delta = rat_sub(cyc, rat_floor(rat_div(cyc, k, &e)), &e);
-        piece.b = rat_sub(piece.b, delta, &e);
-        piece.e = rat_sub(piece.e, delta, &e);
-        if (e) break;
-        haps_t r = query(q, h->kid[0], piece);
-        haps_time(r, delta, 0, &e);
-        settle(&acc, r);
+        sp_time delta = rat_sub(rat_floor(rat_div(cyc, k, &e)), cyc, &e);
+        if (!e) settle(&acc, q_early(q, delta, h->kid[0], piece));
     }
     if (e) { q_fail(q, MSG_OVERFLOW); acc.n = 0; }
     return acc;
@@ -626,8 +618,6 @@ static SP_NOINLINE haps_t apply_poly(qctx_t *q, node_t n, const value_t *arg, sp
 /* Several patterned arguments, as register joins them: arg0.fmap(f).appLeft(arg1).appLeft(arg2)
  * ...innerJoin(). Each further argument is queried over the first one's whole (or the part so
  * far, when it has none), the parts intersected; f then plays over the final part. */
-typedef haps_t (*applyn_t)(qctx_t *q, node_t n, const value_t *const *args, span_t s);
-
 static SP_NOINLINE haps_t join_level(qctx_t *q, node_t n, uint32_t nargs, uint32_t k, const value_t **vals,
                          const hap_t *first, span_t part, span_t s, applyn_t f)
 {
@@ -646,6 +636,106 @@ static SP_NOINLINE haps_t join_level(qctx_t *q, node_t n, uint32_t nargs, uint32
     haps_t r = {args.h, 0};
     settle(&r, res);
     return r;
+}
+
+SP_NOINLINE haps_t with_args(qctx_t *q, node_t n, span_t s, applyn_t f)
+{
+    node_hdr *h = node_at(q->p, n);
+    uint32_t nargs = h->nkids - 1u, pure = 1;
+    const value_t *vals[3] = {0, 0, 0};
+    for (uint32_t i = 0; i < nargs; i++) {
+        node_hdr *a = node_at(q->p, h->kid[i]);
+        if (a->kind != N_PURE) pure = 0;
+        else vals[i] = node_payload(a);
+    }
+    if (pure) return f(q, n, vals, s);
+    return join_level(q, n, nargs, 0, vals, 0, s, s, f);
+}
+
+/* A fixed segment grid samples its source over each entire step. Restricting
+ * the query to a loop's part therefore preserves the samples, even through
+ * value renaming and a literal scale or transpose. Avoid materializing every
+ * bar of a long query once per loop in the fixed scratch pool. */
+static int fixed_grid(const sp_part *p, node_t pat)
+{
+    const node_hdr *h = node_at(p, pat);
+    while (h->kind == N_RENAME || h->kind == N_TONAL) {
+        if (h->kind == N_TONAL) {
+            const node_hdr *arg = node_at(p, h->kid[0]);
+            if (arg->kind == N_STACK && arg->nkids == 1) arg = node_at(p, arg->kid[0]);   /* mini literal */
+            if (arg->kind != N_PURE) return 0;
+        }
+        h = node_at(p, h->kid[h->nkids - 1]);
+    }
+    if (h->kind != N_SEGMENT) return 0;
+    h = node_at(p, h->kid[0]);
+    return h->kind == N_FAST && node_at(p, h->kid[0])->kind == N_PURE && node_at(p, h->kid[1])->kind == N_PURE;
+}
+
+/* Timing only, for pure(1).slow(cycles) in ribbon. */
+static haps_t q_unit(qctx_t *q, node_t n, span_t s)
+{
+    (void)n;
+    return pure_haps(q, 0, s);
+}
+
+/* ribbon: pat.early(offset).restart(pure(1).slow(cycles)). Each loop
+ * shifts the query back to the same origin and clips both whole and part.
+ * beat: pat.fmap(x => pure(x)._compress(b, e)).innerJoin(). Here the
+ * source is outer, and the beat supplies the whole, even for a short part. */
+static SP_NOINLINE haps_t apply_window(qctx_t *q, node_t n, const value_t *const *args, span_t s)
+{
+    const node_hdr *h = node_at(q->p, n);
+    node_t pat = h->kid[2];
+    int beat = h->kind == N_BEAT, err = 0;
+    sp_time start, length, end = ZERO;
+    haps_t acc = {scratch_mark(), 0};
+    if (val_fields(args[0]) != V_NUM || val_fields(args[1]) != V_NUM) {
+        q_fail(q, beat ? "beat: expected numbers" : "ribbon: expected numbers");
+        return acc;
+    }
+    val_get(args[0], V_NUM, &start);
+    val_get(args[1], V_NUM, &length);
+    if (length.num <= 0) {
+        if (beat && !length.num) q_fail(q, "beat: division by zero");
+        return acc;
+    }
+    sp_time rate = rat_div(ONE, length, &err);
+    if (beat) {
+        start = rat_div(start, length, &err);
+        start.num %= start.den;   /* Fraction(position).mod(div) / div, signed remainder */
+        end = rat_add(start, rate, &err);
+        if (err) { q_fail(q, MSG_OVERFLOW); return acc; }
+        if (start.num < 0 || rat_cmp(end, ONE) > 0) return acc;   /* _compress */
+    }
+    haps_t outer = beat ? query(q, pat, s) : q_fast(q, rate, q_unit, n, s);
+    int narrow = !beat && outer.n > 1 && fixed_grid(q->p, pat);
+    haps_t out = {outer.h + outer.n, 0};
+    for (uint32_t i = 0; i < outer.n && !err && !q->fail; i++) {
+        const hap_t *o = &outer.h[i];
+        /* restartJoin queries the original span before intersecting. This
+         * matters for signals sampled at the beginning of the query. */
+        haps_t r = beat ? pure_haps(q, o->v, o->part)
+                        : q_early(q, rat_sub(start, o->whole.b, &err), pat, narrow ? o->part : s);
+        uint32_t m = 0;
+        for (uint32_t j = 0; j < r.n; j++) {
+            hap_t *a = &r.h[j];
+            if (beat) {
+                a->whole.e = rat_add(a->whole.b, end, &err);
+                a->whole.b = rat_add(a->whole.b, start, &err);
+                if (!span_sect(a->part, a->whole, &a->part)) continue;
+            } else {
+                if (!span_sect(a->part, o->part, &a->part)) continue;
+                if (a->has_whole && !span_sect(a->whole, o->whole, &a->whole)) continue;
+            }
+            r.h[m++] = *a;
+        }
+        r.n = m;
+        settle(&out, r);
+    }
+    if (err) q_fail(q, MSG_OVERFLOW);
+    settle(&acc, out);
+    return acc;
 }
 
 /* Strudel's bjorklund (euclid.mjs), whose groups stay all alike: x and y are the bit strings
@@ -736,40 +826,7 @@ static SP_NOINLINE haps_t apply_euclid(qctx_t *q, node_t n, const value_t *const
     uint32_t nargs = h->nkids - 1u;
     haps_t st;
     if (!euclid_structure(q, nargs, args, s, &st)) return (haps_t){st.h, 0};
-    haps_t res = {st.h + st.n, 0};
-    for (uint32_t i = 0; i < st.n && !q->fail; i++) {   /* keepif.out: appRight */
-        const hap_t *t = &st.h[i];   /* stays put: res grows above st */
-        haps_t r = query(q, h->kid[nargs], t->whole);
-        uint32_t m = 0;
-        for (uint32_t j = 0; j < r.n; j++) {
-            span_t part;
-            if (!span_sect(r.h[j].part, t->part, &part)) continue;
-            r.h[m] = r.h[j];
-            r.h[m].whole = t->whole;
-            r.h[m].has_whole = 1;
-            r.h[m].part = part;
-            m++;
-        }
-        r.n = m;
-        settle(&res, r);
-    }
-    haps_t r = {st.h, 0};
-    settle(&r, res);
-    return r;
-}
-
-static SP_NOINLINE haps_t q_euclid(qctx_t *q, node_t n, span_t s)
-{
-    node_hdr *h = node_at(q->p, n);
-    uint32_t nargs = h->nkids - 1u, pure = 1;
-    const value_t *vals[3] = {0, 0, 0};
-    for (uint32_t i = 0; i < nargs; i++) {
-        node_hdr *a = node_at(q->p, h->kid[i]);
-        if (a->kind != N_PURE) pure = 0;
-        else vals[i] = node_payload(a);
-    }
-    if (pure) return apply_euclid(q, n, vals, s);
-    return join_level(q, n, nargs, 0, vals, 0, s, s, apply_euclid);
+    return apply_structure(q, h->kid[nargs], st);
 }
 
 /* "a .. b": a.squeezeBind(a => b.bind(b => fastcat(a, a +- 1, ..., length floor(|b - a|) + 1))).
@@ -852,7 +909,8 @@ static haps_t query_node(qctx_t *q, node_t n, span_t s)
     case N_COMPRESS: return q_compress(q, n, s);
     case N_REPEAT: return q_repeat(q, n, s);
     case N_POLY: return join_arg(q, n, s, apply_poly);
-    case N_EUCLID: return q_euclid(q, n, s);
+    case N_EUCLID: return with_args(q, n, s, apply_euclid);
+    case N_RIBBON: case N_BEAT: return with_args(q, n, s, apply_window);
     case N_RANGESEQ: return q_rangeseq(q, n, s);
     case N_REV: case N_PLY: case N_ITER: case N_EVERY: case N_MASK: case N_BIND: case N_BOUND: case N_RENAME:
         return query_structure(q, n, s);

@@ -11,7 +11,7 @@ body:
     attributes:
       label: AFTERBURNER version
       description: Hold HOME > ABOUT on the FM-1
-      placeholder: "v0.4.0-s22"
+      placeholder: "v0.5.0-s23"
     validations:
       required: true
   - type: input
