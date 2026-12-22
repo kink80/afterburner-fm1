@@ -12,6 +12,9 @@ for t in spt_test spt_store_test spt_ui_test; do
         -Ibuild/gen -Ifirmware/src tests/$t.c -o "$out/$t" -lm
     "$out/$t"
 done
+"$CC" -O1 -Wno-unused-function -DTEST_PANEL_RESTORE -include firmware/src/strudel_device.h \
+    -Ibuild/gen -Ifirmware/src tests/spt_store_test.c -o "$out/panel_restore" -lm
+"$out/panel_restore"
 "$CC" -O2 -Wall -fsanitize=undefined tests/wide_test.c -o "$out/wide_test"
 "$out/wide_test"
 "$CC" -O1 -DOWN_PKG=1 -o "$out/ota_test" tests/ota_test.c

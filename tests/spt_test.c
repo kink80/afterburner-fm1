@@ -1433,12 +1433,9 @@ static int get_all(uint32_t t, char *code, uint32_t *len, uint32_t *ns, sp_slide
 
 static void requests_test(void)
 {
-    static const char code[] = "n(\"0 2\")";
+    static const char code[] = "// FM1 NOTES 1\n// 0 2 0 16 0 2 0 0 1 0 0 1 0 0 1 bars=1\nnote(\"48 50\")";
     static char big[2001], back[2001], msg[80];
-    static uint64_t ref_tree[SP_TREE_BYTES/8];
-    static sp_part ref = {.tree=(uint8_t *)ref_tree};
     const uint32_t len = sizeof code - 1u;
-    sp_error want;
     sp_slider sl[4], s;
     uint32_t i, n, ns, dropped;
 
@@ -1453,10 +1450,10 @@ static void requests_test(void)
     CHECK(host_wire[n - 8u] == 0x45 && host_wire[n - 7u] == 1 && host_wire[n - 6u] == 5,
           "INFO: Felucca's tags as before (CUSTOM's 45 01 5 their last)");
 
-    /* uploads: one chunk, five chunks; both play */
+    /* uploads: one chunk, multiple chunks; both play */
     CHECK(upload(0, code, len, 512) && r[2] == 0 && rn == 9u, "n(\"0 2\") in one chunk: END ok, 0 sliders");
     CHECK(code_is(0, code) && spt_active(0), "track 1 holds it");
-    CHECK(upload(1, code, len, 2) && r[2] == 0, "in five chunks (2 2 2 1 1): ok");
+    CHECK(upload(1, code, len, 2) && r[2] == 0, "two-byte chunks: ok");
     CHECK(code_is(1, code) && spt_active(1), "track 2 holds it");
     run(PASS_BLOCKS);
     play();
@@ -1464,16 +1461,12 @@ static void requests_test(void)
     CHECK(has_on(0, 48, p0) && has_on(0, 50, at_of(T(1, 2))) && has_on(1, 48, p0) && has_on(1, 50, at_of(T(1, 2))),
           "both play n 0 2 (C3 D3)");
 
-    /* bad code: END replies the engine's error; the old pattern plays on */
-    CHECK(sp_compile(&ref, "n(\"0 2", 6, &want) == -1, "(the engine refuses n(\"0 2)");
-    CHECK(begin(0, 6) && ok_reply(0) && data(0, 0, "n(\"0 2", 6) && ok_reply(0), "(its upload)");
-    CHECK(one(RQ_END, 0) && err_reply(0, want.msg) && u14(r + 2) == want.line && u14(r + 4) == want.col &&
-              want.line > 0, "bad code: END says the engine's message, line, column");
-    CHECK(code_is(0, code), "the old code stays");
-    {   /* the message line: "T1 line:col message" (ui.c ui_spt_say; ui.msg holds what fits, ui_msg_shown all of it) */
-        char line[80];
-        snprintf(line, sizeof line, "T1 %u:%u %s", (unsigned)want.line, (unsigned)want.col, want.msg);
-        CHECK(ui.msg_t && !strcmp(ui_msg_shown(), line), "bad code: the message line says it (T1, line:col, the engine's message)");
+    CHECK(!upload(0, "note(60)", 8, 4) && err_reply(0, "PANEL PATTERN REQUIRED") && code_is(0, code),
+          "raw expressions cannot replace an editable pattern");
+    CHECK(!upload(0, code, len - 1, 16) && err_reply(0, "PANEL PATTERN REQUIRED") && code_is(0, code),
+          "a partial panel document cannot replace an editable pattern");
+    {
+        CHECK(ui.msg_t && !strcmp(ui_msg_shown(), "T1 PANEL PATTERN REQUIRED"), "show panel format error");
         ui.msg_t = 0;
         CHECK(data(0, 0, "n", 1) && err_reply(0, "wrong order") && ui.msg_t &&
                   !strcmp(ui_msg_shown(), "T1 wrong order: no upload begun for track 1"), "  a failed DATA too");
@@ -1547,7 +1540,8 @@ static void requests_test(void)
             big[i] = (i - (sizeof head - 1u)) % 60u == 0u ? '\n' : (i - (sizeof head - 1u)) % 60u == 1u ? '/' :
                      (i - (sizeof head - 1u)) % 60u == 2u ? '/' : (char)('a' + i % 26u);
     }
-    CHECK(upload(2, big, 2000, 512) && r[2] == 4, "2,000 bytes in chunks of 512: END ok, 4 sliders");
+    CHECK(!upload(2, big, 2000, 512) && err_reply(2, "PANEL PATTERN REQUIRED"), "reject raw at size limit");
+    CHECK(!spt_load(2, big, 2000, 0), "seed engine directly for GET boundary tests");
     spt_slider_turn(2, 0, 3);
     spt_late[2] += 3;                                    /* (as the interrupt counts notes dropped late) */
     CHECK(get_all(2, back, &n, &ns, sl, &dropped, msg) && n == 2000u && !memcmp(back, big, 2000), "GET: the 2,000 bytes");

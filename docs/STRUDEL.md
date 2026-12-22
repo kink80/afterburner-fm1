@@ -1,15 +1,39 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.6.0 reports `AFTERBURNER v0.6.0-s24`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.7.0 reports `AFTERBURNER v0.7.0-s25`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.
 
 See the [hardware guide](DEVICE.md) for panel controls, limits, storage and installation.
 
-## Ribbon loops and beats in uploaded code
+## Editable patterns
 
-Use AFTERBURNER 0.5.0 or later and upload one expression per track.
+This checkout accepts patterns that reopen in the same editor as a part
+entered on the FM-1. Convert a tune to steps, optional scale degrees,
+drum lanes, FX settings and Home assignments before transfer. ARP opens
+the notes or drum lanes, SEQ changes the rhythm and FX opens the stack.
+HOME shows the selected instrument and its assigned controls.
+
+For example, a ribbon generator can choose bar 46 of a melody on the
+phone. Export the resulting notes as one repeating row. For a beat at
+position 2 of 32 across two bars, place a hit on the third step of a
+32-step row. Both results can be edited with the keys.
+
+The internal format still combines panel metadata with playback data.
+A nonempty upload must decode for the selected instrument and regenerate
+byte for byte. A mismatch returns `PANEL PATTERN REQUIRED` before the
+track changes. A saved track that fails this check loads empty. Other
+valid tracks in that project still load.
+
+## Engine reference
+
+The expressions below illustrate timing in the underlying engine.
+They are not upload payloads. An importer can render supported expressions
+into a finite pattern. Live source controls do not transfer to Home.
+
+### Ribbon loops and beats
+
 One cycle is one bar, and positions start at zero.
 
 ```js
@@ -17,9 +41,7 @@ n(irand(10).sub(7).seg(16)).scale("c:minor").rib(46,1)
 ```
 
 `.rib(offset,cycles)` and `.ribbon(offset,cycles)` repeat a section of the
-live pattern. The example plays source cycle 46 every bar. For a live
-selector, change the ending to `.rib(slider(46,0,99,1),1)`. Turn the first
-Home knob to pick a different source cycle from the next sixteenth onward.
+live pattern. The example plays source cycle 46 every bar. Select the source cycle before exporting the pattern.
 Offsets and lengths can be fractional. A note spanning a loop boundary
 is cut at that boundary, and a note already sounding at the source offset
 starts at the beginning of each pass. A zero length gives silence.
@@ -37,8 +59,7 @@ a 16-step grid plays at 2. Use a positive division count.
 
 ## Groove, slices and note repeats
 
-Use AFTERBURNER 0.6.0 or later and upload one expression per part.
-The panel FX menu is unchanged.
+These engine examples describe the source material before conversion.
 
 ### Change the groove
 
@@ -212,29 +233,10 @@ the single `perform_test` check above; later tasks compare against this, not aga
 
 ## Knobs and screen
 
-`firmware/src/ui.c` (`home_slider`, `ui_spt_say`, `ui_msg_shown`), `firmware/src/ui_input.c` (the knobs, `spt_notice`),
-`firmware/src/ui_draw.c` (`slider_fmt`, the cards, `home_code_line`), `firmware/src/editor.c` (upload errors);
-`tests/spt_ui_test.c` (on `tests/ui_test.c`'s stubs: the knobs through `fm1_enc_take`), `tests/spt_test.c` (upload
-errors on the message line, a degenerate slider), `tests/ui_render.c` (screens `pattern_home`, `pattern_home_4`,
-`pattern_message`, `pattern_dropped`: the layout lint and alignment in every palette, FLAT, LINE and LARGE).
+Use the [device guide](DEVICE.md) for Home assignments and the panel
+editor. Each of the four Home knobs addresses an assigned setting on
+the selected instrument. Unassigned knobs stay idle.
 
-- **Knobs.** On HOME of a pattern track, KNOB k (1-4) turns slider k of its code: the k-th `slider()` in the code's
-  order (`sp_slider`'s index). One detent moves it by its step, or by (max - min) / 128 without one, clamped to
-  min .. max (`spt_slider_turn`); KNOB ACCEL (MENU) applies as on any knob, over the slider's detents from min to max
-  (`spt_slider_span`: a slider of 32 detents or fewer is never accelerated, as Felucca's narrow values). The notes
-  change from the next window (1/16 cycle). A slider with no range (min >= max, which the engine does not clamp)
-  stays as it is. Unused knobs stay idle. Home on a panel pattern uses the assignments
-  described in [Home performance controls](DEVICE.md#home-performance-controls).
-  LEVELS retains the first four mixer levels. Use the edit pages for sound parameters.
-  Slider turns are not recorded as automation or available as MIDI Learn targets.
-- **Cards.** A slider's card reads `S1` .. `S4` and its value: an integer where the value, min, max and a detent
-  are whole numbers; else the fewest places (1..3) that show all four, or, where none does (no step: a 128th of the
-  range), the fewest in which one detent moves the last place: `4`, `-1.5`, `0.25`, `0.500` (0..1, no step), `1000`
-  (100..8000, no step). The gauge spans min .. max; a slider with no range is DIM, without a gauge. Under MENU >
-  LARGE its value keeps one face over its range (#251, sampled at up to 255 detents).
-- **The code's first line.** HOME's footer shows the selected pattern track's first line (lines of blanks skipped,
-  tabs as spaces, ellipsised at the footer's end) in place of the step bars (its steps are silent). HELP's hint and
-  MIDI LEARN's line still take that row when they show.
 - **Message line.** Felucca's header message (`ui_say`, 40 frames) says, led by the track (`T1`):
   - an upload's error: any failed `SPT_BEGIN` / `DATA` / `END` / `CLEAR`, with the line and column where it has
     them: `T1 3:14 mini: '[' is not closed`; a request for no track: the message alone. A failed `GET` (a read)
@@ -308,10 +310,11 @@ count (1 byte), per slider value min max step (q32 each, q16 values), dropped (q
 2. `DATA track offset bytes`, repeated: the first at offset 0, each next one at the offset
    where the bytes so far end (the `bytes received` of the last reply), at most 512 bytes each.
    A frame of 3 + 512 argument bytes is 519 bytes between F0 and F7.
-3. `END track`: once `length` bytes are in, the track compiles and plays the code, from the
-   next 1/16 cycle (`spt_load`). The reply gives its slider count.
+3. `END track` checks the [panel format](#editable-patterns), compiles
+   the pattern and checks event density before switching playback.
+   The slider count in the reply is zero.
 
-The code waits in one 2,000-byte staging buffer, apart from the tracks' code, so the track plays
+A separate buffer holds up to 2,000 bytes. The track plays
 its old pattern during the upload and keeps it if END fails. `BEGIN` with length 0, then
 `END`, clears the track, as `CLEAR` does. `CLEAR` does not touch an upload in progress.
 
@@ -331,7 +334,8 @@ nothing, and an upload in progress goes on.
 | DATA | the bytes run past BEGIN's length | `data past the length given at begin: N bytes` |
 | DATA | a byte other than 0x20..0x7E, `\n`, `\t` | `byte 0xHH at offset N: only printable ASCII, newline, tab` (offset in the whole code; line and column set) |
 | END | fewer bytes in than BEGIN's length | `incomplete: N bytes in of the length given at begin` |
-| END | the code does not compile | the engine's message, with its line and column |
+| END | the data does not round-trip through the panel editor | `PANEL PATTERN REQUIRED` |
+| END | the pattern does not compile | the engine's message, with its line and column |
 | GET | offset past the code's length | `offset past the code: N bytes` |
 
 ### INFO

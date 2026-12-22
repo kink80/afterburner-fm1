@@ -34,8 +34,7 @@ The name is a nod to the arcade game. The pixel jet on the boot screen was drawn
 | Build an eight-bar lead from three steps | [STRUCT and ADD](docs/DEVICE.md#build-the-switch-lead) |
 | Bend a sustained note over 32 bars | [PITCH and VIBRATO](docs/DEVICE.md#sweep-a-held-d3-over-32-bars) |
 | Vary the width of each bass hit | [DETUNE and UNISON](docs/DEVICE.md#try-a-moving-bass) |
-| Loop a bar of a random melody or place hits on a grid | [Ribbon and beat in uploaded code](docs/STRUDEL.md#ribbon-loops-and-beats-in-uploaded-code) |
-| Swing a part, rearrange a melody or add note echoes | [Groove, slices and repeats in uploaded code](docs/STRUDEL.md#groove-slices-and-note-repeats) |
+| Bring in a pattern from a computer or phone | [Editable steps, FX and Home knobs](docs/STRUDEL.md#editable-patterns) |
 | See the entire effect chain | [Tap FX twice](docs/DEVICE.md#pattern-fx) |
 | Put your favourite controls on the four knobs | [Home assignments](docs/DEVICE.md#home-performance-controls) |
 | Mix six parts from the selected instrument onward | [GLO and ALGO](docs/DEVICE.md#six-part-mixer) |

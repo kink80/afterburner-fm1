@@ -7,7 +7,7 @@
  *              track; HOME LEVELS keeps the tracks' levels; the sound edit pages edit the sound; LFO held (MOMENTARY)
  *              does not take a slider; a degenerate slider (min >= max) stays as it is
  *   cards      S1.. with the slider's value: whole numbers as integers, else a fixed point by the slider's step
- *   footer     HOME: the code's first line in place of the (silent) steps
+ *   panel      an unsupported engine fixture leaves a clean editor
  *   messages   a runtime error and dropped notes on the message line, "T1 ..." (the upload's errors: spt_test.c)
  * Built and run by tests/run_tests.sh. */
 #include <stdint.h>
@@ -235,17 +235,14 @@ static int cards(void)
     return bad;
 }
 
-static int footer(void)
+static int panel_decode(void)
 {
     int bad = 0;
-    char b[64];
-    home_with("\n  \t\n\tn(\"0 2 4\").fast(2)\n// the second line");
-    home_code_line(b, sizeof b);
-    bad += check("footer: the code's first line (blank lines skipped, a tab as a space)",
-                 spt_active(0) && !strcmp(b, " n(\"0 2 4\").fast(2)"));
+    home_with("note(60)");
+    cp_track *p = cp_get(0);
+    bad += check("unsupported source leaves a clean editable row",
+                 !p->used && !p->row[0].len && p->row[0].steps == 16 && !p->pins.key[0]);
     clear_all();
-    home_code_line(b, sizeof b);
-    bad += check("  no code: none", !b[0]);
     return bad;
 }
 
@@ -1856,8 +1853,8 @@ static int clear_patterns(void)
     bad+=check("melodic clear still works",!spt_len[0]);
     hold(B_SAVE); press(B_EDIT);
     load(0,"note(60)"); press(B_OCTUP); press(B_EDIT);
-    bad+=check("stale confirmation and EDIT protect uploaded code",!cp.clear &&
-        cp_get(0)->locked && !strcmp(spt_source(0),"note(60)"));
+    bad+=check("stale confirmation leaves a clean editor",!cp.clear &&
+        !cp_get(0)->used && !cp_get(0)->pins.key[0]);
     press(B_HOME); clear_all();
     return bad;
 }
@@ -1866,7 +1863,7 @@ int main(void)
 {
     int bad;
     setvbuf(stdout, NULL, _IONBF, 0);
-    bad = knobs() + next_window() + cards() + footer() + messages();
+    bad = knobs() + next_window() + cards() + panel_decode() + messages();
     bad += composer();
     bad += pattern_fx();
     bad += cutoff_sweep();
