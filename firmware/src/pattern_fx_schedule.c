@@ -22,7 +22,7 @@ static void pfx_stage(uint32_t t, const char *src, uint16_t ver)
             for (int j = 0; j < n; j++) {
                 cp_op o = ops[j];
                 if (o.bypass || o.type==CP_ADD || !(o.type>=CP_PAN || o.type == CP_LPF || o.type == CP_HPF || (o.type >= CP_ECHO && o.type <= CP_TREM))) continue;
-                if (o.type == CP_FREEZE && p->drum) continue;
+                if (p->drum && (o.type==CP_FREEZE || o.type==CP_PITCH)) continue;
                 p->op[lane][p->n[lane]++] = (pfx_tap){
                     pfx_code(o), (o.every-1)*16 + o.length-1, o.type==CP_DUCK ? o.source : o.sweep};
                 p->total++;
@@ -41,11 +41,15 @@ done:
 /* Cutoff edits keep the transport version. The foreground publishes
  * a complete plan before marking it dirty. A knob can move several
  * times before this interrupt runs, so take the latest targets. */
-static void pfx_retune(pfx_state *s, pfx_plan *p, const pfx_plan *next)
+static __attribute__((noinline)) void pfx_retune(pfx_state *s, pfx_plan *p, const pfx_plan *next)
 {
+    /* Adding/bypassing PITCH may renumber audio taps without a note
+     * recompile. Rebuild the masks before rendering the current block. */
+    if (p->total!=next->total) goto rebuild;
     p->bank=next->bank;
     for (int l = 0; l < NLANE; l++) for (int j = 0; j < p->n[l]; j++) {
         pfx_tap *o = &p->op[l][j], target = next->op[l][j];
+        if (pfx_type(*o)!=pfx_type(target)) goto rebuild;
         if (!cp_filter(pfx_type(*o))) { *o=target; continue; }
         /* A ramp cannot continue across a change of units. */
         if (!!o->motion!=!!target.motion && s->tap==j && s->row==l) s->ramp=0;
@@ -60,6 +64,31 @@ static void pfx_retune(pfx_state *s, pfx_plan *p, const pfx_plan *next)
         s->ramp = 24;
         *o = target;
     }
+    return;
+rebuild:
+    *p=*next;
+    /* Re-evaluate the mask, keeping filter history if its slots stayed put. */
+    s->cycle=spt_c-1;
+    s->pitch_ct16=0;
+    s->ramp=0;
+}
+
+/* Compute transport-synced bends once per part, even for chords. */
+static __attribute__((noinline)) void pfx_motion(pfx_state *s,const pfx_plan *p)
+{
+    int pan=0, pitch=0;
+    int lanes=p->drum ? NLANE : 1;
+    for (int l=0;l<lanes;l++) for (int j=0;j<p->n[l];j++) {
+        pfx_tap o=p->op[l][j];
+        int type=pfx_type(o);
+        if (type!=CP_PAN && type!=CP_PITCH) continue;
+        if (spt_c%(1u+(o.phase>>4))>(o.phase&15u)) continue;
+        int offset=pfx_level(p,o)-800;
+        if (type==CP_PITCH) pitch+=offset*PITCH_CT;
+        else pan+=offset;
+    }
+    s->pan=clamp(pan*64/800,-64,64);
+    s->pitch_ct16=clamp(pitch,-19200,19200); /* one octave either way */
 }
 
 /* Once per block, before splitting the parts between audio cores. */
@@ -92,41 +121,33 @@ static __attribute__((noinline)) void pfx_sync(void)
         if (s->playing != on || s->cycle != spt_c) {
             s->playing = on;
             s->cycle = spt_c;
-            s->freeze = s->sends = s->taps = s->pans = 0;
-            s->pan=0;
-            for (int l = 0; l < NLANE; l++) {
+            s->freeze = s->sends = s->taps = s->moving = 0;
+            s->pan=s->pitch_ct16=0;
+            uint32_t changed=0;
+            int lanes=p->drum ? NLANE : 1;
+            for (int l = 0; l < lanes; l++) {
                 uint32_t mask = 0;
                 for (int j = 0; on && j < p->n[l]; j++) {
                     pfx_tap o = p->op[l][j];
-                    if (spt_c % (1u + (o.phase >> 4)) > (o.phase & 15u)) continue;
                     int type=pfx_type(o);
-                    if (type==CP_HUMAN || type==CP_STRUM) continue;
-                    if (pfx_type(o) == CP_FREEZE) s->freeze = pfx_amount(o);
-                    else if (pfx_type(o)==CP_PAN) s->pans=1;
+                    if (type==CP_PITCH) { s->moving=1; continue; }
+                    if (type==CP_DETUNE || type>=CP_STRUM) continue; /* handled in spt_feel */
+                    if (spt_c % (1u + (o.phase >> 4)) > (o.phase & 15u)) continue;
+                    if (type==CP_FREEZE) s->freeze=pfx_amount(o);
+                    else if (type==CP_PAN) s->moving=1;
                     else {
                         s->taps = 1;
                         mask |= 1u << j;
-                        if (pfx_type(o) == CP_ECHO || pfx_type(o) == CP_ROOM) s->sends = 1;
+                        if (type==CP_ECHO || type==CP_ROOM) s->sends = 1;
                     }
                 }
-                if (mask != s->mask[l]) {
-                    memset(s->low, 0, sizeof s->low);
-                }
+                changed |= mask ^ s->mask[l];
                 s->mask[l] = mask;
             }
+            if (changed) memset(s->low,0,sizeof s->low);
             if (!s->freeze) s->filled = s->pos = 0;
         }
-        /* Stereo position belongs to the whole instrument. Its voice
-         * buffers and the delay/reverb sends remain mono. */
-        if (s->pans) {
-            int pan=0;
-            for (int l=0;l<NLANE;l++) for (int j=0;j<p->n[l];j++) {
-                pfx_tap o=p->op[l][j];
-                if (pfx_type(o)==CP_PAN && spt_c%(1u+(o.phase>>4))<=(o.phase&15u))
-                    pan+=pfx_level(p,o)-800;
-            }
-            s->pan=clamp(pan*64/800,-64,64);
-        }
+        if (s->moving) pfx_motion(s,p);
         if (s->sends) memset(s->send, 0, sizeof s->send);
     }
 }

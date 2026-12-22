@@ -1,7 +1,7 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.3.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.3.0-s21` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.4.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.4.0-s22` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
@@ -37,8 +37,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.3.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.3.0).
+Download the matching **source archive**, **afterburner-0.4.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.4.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -51,13 +51,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.3.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.4.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.3.0.fwsc
+python tools/fm1_install.py afterburner-0.4.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -95,6 +95,9 @@ out any new work and check the sizes of USR1–3.
 | LFO in Rhythm | Open STRUCT, then toggle its bypass |
 | REC in a generator | Print the loop to Notes. In STRUCT, reset the grid |
 | First black key in melodic FX | Insert ADD. Tap LFO to edit its offsets |
+| Second black key in melodic FX | Insert UNISON. K2 selects 1–3 oscillators |
+| Third black key in melodic FX | Insert VIBRATO. K2 sets depth. Hold LFO and turn K4 for rate |
+| Fourth black key in melodic FX | Insert PITCH. K2 shifts the whole note. Hold LFO for a sweep |
 | SAVE | Tap for project save, hold to undo one pattern edit |
 | HOME | Leave the composer |
 
@@ -108,12 +111,13 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s21 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s22 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
-or ADD. Use 0.3.0 or later for chance on a whole group. Earlier versions may
-open these patterns as read-only code.
+or ADD. Use 0.3.0 or later for chance on a whole group. Use 0.4.0 or later
+for patterns with automated DETUNE, UNISON, VIBRATO or PITCH. Earlier
+versions may open these patterns as read-only code or skip their effects.
 
 To fit all six instruments, hardware delay is capped at about 500 ms
 (previously 743 ms). The legacy slicer buffer is 23 ms per part
@@ -192,7 +196,7 @@ code keeps its `slider()` controls.
 3. For another target, turn **SELECT while holding EDIT** before turning
    the destination knob. Rhythm offers HITS, DIVS, ROTATE and RATE. FX
    offers AMOUNT where available, EVERY, LENGTH and ON/OFF. PAN, VOL,
-   LPF and HPF also offer DEPTH and SPEED. Turning a depth or speed
+   LPF, HPF and PITCH also offer DEPTH and SPEED. Turning a depth or speed
    knob activates sine modulation if the effect is static.
 4. To unassign, hold EDIT and use SELECT to reach CLEAR. Turn the knob to
    clear. Moving an effect with PRESETS moves its assignments with it.
@@ -206,7 +210,7 @@ code keeps its `slider()` controls.
 Tap **FX** from Home to open Pattern FX. Add a low-pass filter
 with white key 9, or tap **ENV** then white key 10 for volume. Tap **LFO**
 on a static control for sine, again for cosine and again for OFF. Press PLAY.
-The transport drives PAN, VOL, LPF and HPF independently, even during
+The transport drives PAN, VOL, LPF, HPF and PITCH independently, even during
 a single long note. Existing s13 sine, cosine and curve settings still load.
 
 Hold **LFO** and turn the four knobs to set up a source.
@@ -214,7 +218,7 @@ Hold **LFO** and turn the four knobs to set up a source.
 | Knob | With LFO held |
 | --- | --- |
 | K1 | CURVE, SIN, COS, TRI, SAW up, DOWN, SQR, RAND, PERLIN or PAT |
-| K2 | Minimum, in Hz for filters, −100 to +100 for pan or 0–100% for volume |
+| K2 | Minimum, in Hz for filters, −100 to +100 for pan, 0–100% for volume or −250 to +250 cents for pitch |
 | K3 | Maximum in the same units |
 | K4 | Time for one pass, from x8, x4 or x2 per bar to any whole number of bars from 1 to 64 |
 
@@ -601,20 +605,69 @@ adjust the selected effect. K3 and K4 set its repeating window.
 | 8 | HARM | Add a voice 1–12 semitones above the note via `.superimpose()` |
 | 9 | PAN | Stereo position for the whole instrument, −100 to +100 |
 | 10 | VOL | Audio amplitude, 0 to 100% |
-| 11 | DETUNE | Analog oscillator spread, 0–100 cents |
+| 11 | DETUNE | Total Analog oscillator width per hit, 0–100 cents |
 | 12 | ACID ENV | Resonant low-pass envelope depth, 0–100% |
 | 13 | ACCENT | Velocity and filter boost, 0–100% |
 | 14 | DUCK | Attenuation on a trigger, 0–100% |
 | 15 | STRUM | Gap between chord tones, 1–50 ms |
 | 16 | HUMANIZE | Timing variation up to 1–30 ms with velocity variation |
 
-**SUPERSAW** is the last ANALOG preset. It runs three band-limited saws
-inside one voice. On EDIT → OSC choose SUPER with K1, set detune with K2
-and blend the centre with the detuned pair using K3. DETUNE also controls
-the second oscillator of other Analog waves except SYNC. The last active
-DETUNE sets the spread. For a fresh random offset per note, hold **LFO** on
-DETUNE and turn K1 all the way to NOTE. K2 and K3 set the range in cents.
-NOTE follows triggers, so the clock setting has no effect.
+#### Try a moving bass
+
+1. Choose ANALOG → SQR BASS or SUB BASS. In **ARP**, enter one note and
+   turn **K2** to eight repeats.
+2. Tap **FX**, **ENV**, then **white key 11** for DETUNE.
+3. Hold **LFO**. Set **K1** to SIN, **K2** to 0, **K3** to 50 and **K4**
+   to 1 bar. Release LFO and press **PLAY**.
+4. Each hit takes its own width in cents, rounded to 25, 43, 50, 43, 25,
+   7, 0 and 7. Tap **REC** on DETUNE to compare with the original sound.
+
+DETUNE samples the control at each onset, including subdivisions and
+generated hits. A held note keeps its width. With eight evenly spaced
+hits, a speed of ×8 samples the same point each time. For a new random
+width on each hit, choose NOTE with **LFO + K1**. RAND changes on the
+selected clock instead. PAT lets you write the widths as a pattern.
+
+On Analog SAW, SQR, TRI, SIN and PWM, DETUNE balances two oscillators
+around the note, even on a preset with MIX at zero. SUPER uses three.
+A width of 50 cents puts the outer pair at −25 and +25 cents. Older
+SUPER patterns used the stored width on each side, so they sound narrower
+now. SYNC and the SUB waveform have dedicated oscillator roles and ignore
+these overrides. The SUB BASS preset uses SIN and works with DETUNE.
+
+- **Black key 2** adds **UNISON**. K2 selects one centred oscillator,
+  a balanced pair or the pair plus a centre. One disables the spread.
+  With UNISON alone, the width comes from the preset or defaults to 14
+  cents if its detune is zero. All oscillators share one synth voice.
+- **Black key 3** adds **VIBRATO**. K2 sets the depth of a continuous
+  sine pitch movement from 0 to 100 cents. Hold **LFO** and turn **K4**
+  for 1–8 Hz. Try 15 cents at 5 Hz on a sustained note.
+- **Black key 4** adds **PITCH** at zero. Turn K2 to shift the whole
+  note from −250 to +250 cents in 5-cent steps. A semitone is 100 cents.
+  Waveforms interpolate between settings while the note sounds.
+
+PITCH moves all the notes in a melodic pattern together. Live keys retain
+the instrument sound. **EDIT → OSC** still sets the instrument's base
+tuning and mix. Multiple PITCH offsets add up, limited to one octave in
+either direction. For DETUNE, UNISON and VIBRATO, the last active setting
+of each kind wins. Open saved projects on firmware supporting their effects.
+
+#### Sweep a held D3 over 32 bars
+
+1. Select the track with the sustained D3. From Home tap **FX** and
+   press the **fourth black key** from the left. If PITCH is already
+   in the stack, turn **SELECT** to highlight it instead.
+2. Hold **LFO** and set **K1 SIN**, **K2 −200 ct**, **K3 +200 ct**
+   and **K4 32 bars**. Release LFO.
+3. Start playback from the beginning. The note rises from D3 to E3
+   after 8 bars, returns to D3 after 16, reaches C3 after 24 and comes
+   back to D3 after 32. At 140 BPM that takes about 55 seconds.
+4. Tap **REC** on PITCH to bypass the sweep, then tap it again to
+   bring the sweep back in time with the transport. The note keeps
+   sounding. VIBRATO can run at its own rate on top of the sweep.
+   Pattern DETUNE sets the oscillator spread at each new hit.
+
+#### Envelope and timing effects
 
 **ACID ENV** retriggers a resonant filter per voice. Its envelope falls to
 about a third of the opening depth in 150 ms. DETUNE, ACID ENV and ACCENT

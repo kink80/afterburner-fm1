@@ -14,10 +14,10 @@
 static const char *const cp_op_name[] = {"NEW","REV","PLY","FAST","SLOW","EARLY","LATE","DROP","ITER",
     "LPF","HPF","OCT+","OCT-","REPEAT","ECHO","REVERB","FREEZE",
     "CRUSH","DRIVE","TREM","GAIN","GATE","GHOST","STUT","HARM","PAN","VOL",
-    "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD"};
+    "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD","UNISON","VIBRATO","PITCH"};
 static const char *const cp_fn[] = {"","rev","ply","fast","slow","early","late","degradeBy","iter",
-    "","","transpose","transpose","segment","","","","","","","gain","legato","off","sometimesBy","superimpose","","","","","","","","","add"};
-static const uint8_t cp_default[] = {0,0,2,2,2,1,1,3,4,1+7*PFX_STEPS,1+4*PFX_STEPS,1,1,8,4,4,10,6,2,3,7,5,2,4,7,50,50,14,55,40,80,12,10,CP_ZERO};
+    "","","transpose","transpose","segment","","","","","","","gain","legato","off","sometimesBy","superimpose","","","","","","","","","add","","",""};
+static const uint8_t cp_default[] = {0,0,2,2,2,1,1,3,4,1+7*PFX_STEPS,1+4*PFX_STEPS,1,1,8,4,4,10,6,2,3,7,5,2,4,7,50,50,14,55,40,80,12,10,CP_ZERO,3,20,50};
 _Static_assert(NELEM(cp_op_name)==CP_NOPS && NELEM(cp_fn)==CP_NOPS && NELEM(cp_default)==CP_NOPS &&
                NELEM(cp_min)==CP_NOPS && NELEM(cp_max)==CP_NOPS,"FX metadata");
 typedef struct {
@@ -238,6 +238,7 @@ static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const 
         cp_field(cp_stored_amount(*o));
         cp_field(o->every);
         if (ext) cp_field(o->length);
+        if (o->type==CP_VIB) { cp_put(" v="); cp_number(o->release); }
         if (o->type==CP_DUCK) {
             cp_put(" d="); cp_number(o->source); cp_field(o->release);
         }
@@ -406,7 +407,7 @@ static int cp_read_row(const char **src, cp_track *p)
         r->hits > r->steps || !cp_read_num(src, 0, r->steps - 1, &r->rot) ||
         !cp_read_num(src, 0, 4, &r->rate)) return 0;
     if (!cp_read_ops(src, r->ops,&p->motion)) return 0;
-    if (p->drum) for (i=0;i<CP_OPS;i++) if (r->ops[i].type==CP_ADD) return 0;
+    if (p->drum) for (i=0;i<CP_OPS;i++) if (r->ops[i].type>=CP_ADD) return 0;
     if (!p->used && cp_take(src," home="))
         for (i=0; i<4; i++)
             if (!cp_read_value(src,0,PIN_COUNT*256-1,&p->pins.key[i])) return 0;

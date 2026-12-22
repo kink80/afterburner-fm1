@@ -94,8 +94,7 @@ static int cp_percent(int type)
 }
 static int cp_display_amount(const cp_op *o)
 {
-    if (o->type==CP_ADD) return o->amount-CP_ZERO;
-    if (o->type==CP_PAN) return (o->amount-50)*2;
+    if (o->type==CP_ADD || o->type==CP_PAN || o->type==CP_PITCH) return mx_display(o->type,o->amount);
     if (o->type==CP_VOL || o->type>=CP_DETUNE) return o->amount;
     return cp_filter(o->type) ? pfx_value(pfx_hz,o->amount) :
            cp_percent(o->type) ? o->amount*10 :
@@ -152,7 +151,7 @@ static void cp_home_column(int k)
     case PIN_AMOUNT:
         v=o->amount; lo=cp_min[o->type]; hi=cp_max[o->type];
         fmt_int(b,cp_display_amount(o)); value=b;
-        unit=cp_filter(o->type) ? "Hz" : cp_percent(o->type) ? "%" : o->type==CP_DETUNE ? "ct" : o->type==CP_ADD ? "steps" : o->type>=CP_STRUM ? "ms" : "";
+        unit=cp_filter(o->type) ? "Hz" : cp_percent(o->type) ? "%" : o->type==CP_DETUNE || o->type==CP_VIB || o->type==CP_PITCH ? "ct" : o->type==CP_ADD ? "steps" : o->type==CP_STRUM || o->type==CP_HUMAN ? "ms" : "";
         break;
     }
     if (!value) { fmt_int(b,v); value=b; }

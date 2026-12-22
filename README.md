@@ -32,6 +32,8 @@ The name is a nod to the arcade game. The pixel jet on the boot screen was drawn
 | Write separate kick, snare and hat patterns in one part | [Kit voices](docs/DEVICE.md#find-the-hi-hats) |
 | Generate a rhythm and turn it into editable steps | [SEQ and ENV](docs/DEVICE.md#rhythm-generators) |
 | Build an eight-bar lead from three steps | [STRUCT and ADD](docs/DEVICE.md#build-the-switch-lead) |
+| Bend a sustained note over 32 bars | [PITCH and VIBRATO](docs/DEVICE.md#sweep-a-held-d3-over-32-bars) |
+| Vary the width of each bass hit | [DETUNE and UNISON](docs/DEVICE.md#try-a-moving-bass) |
 | See the entire effect chain | [Tap FX twice](docs/DEVICE.md#pattern-fx) |
 | Put your favourite controls on the four knobs | [Home assignments](docs/DEVICE.md#home-performance-controls) |
 | Mix six parts from the selected instrument onward | [GLO and ALGO](docs/DEVICE.md#six-part-mixer) |

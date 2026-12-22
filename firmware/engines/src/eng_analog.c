@@ -116,6 +116,34 @@ static __attribute__((noinline)) void analog_render_x(track_t *t, voice_t *v, in
     v->s[3] = jl;
 }
 
+/* Pattern unison shares the note's filter, envelope and voice allocation.
+ * The outer pair straddles the note. An odd width adds half a cent per
+ * side (one fine increment). The third oscillator stays at the root. */
+static __attribute__((noinline)) void analog_pair(const track_t *t, const voice_t *v,
+    const vmod_t *m, uint32_t *down, uint32_t *up)
+{
+    int width=v->hit_fx.detune ? v->hit_fx.detune-1 :
+        t->p[P_E1] ? t->p[P_E1]*(t->p[P_E0]==AW_SUPER ? 2 : 1) : 14;
+    *down=cents_inc(m->pitch16,-(width/2),m->fine-(width&1));
+    *up=cents_inc(m->pitch16,width/2,m->fine+(width&1));
+}
+
+static __attribute__((noinline)) void analog_center(int32_t *buf, uint32_t n, uint32_t wave,
+    voice_t *v, uint32_t inc, uint32_t pw)
+{
+    uint32_t ph=v->ph[2];
+    for (uint32_t i=0;i<n;i++,ph+=inc) {
+        switch (wave) {
+        case 1: buf[i]=osc_pulse(ph,inc,0x80000000u); break;
+        case 2: buf[i]=osc_tri(ph); break;
+        case 3: buf[i]=osc_sine(ph); break;
+        case 4: buf[i]=osc_pulse(ph,inc,pw); break;
+        default: buf[i]=osc_saw(ph,inc); break;
+        }
+    }
+    v->ph[2]=ph;
+}
+
 /* WAVE 0..4 through the filter TYPE ft: analog_render's loop with ft 0 (a constant: LP, the code as it always was),
  * analog_render_f's with BP / HP (its own copy: the LP loop gains nothing) */
 static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t *v, int32_t *out, uint32_t n,
@@ -130,6 +158,14 @@ static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t
     uint32_t inc1 = m->inc;
     uint32_t inc2 = det ? cents_inc(m->pitch16, det, 0) : inc1;      /* DTN in cents */
     uint32_t pw = 0x80000000u + (uint32_t)((m->shape - (64 << 8)) << 15);
+    int count=v->hit_fx.unison;
+    int32_t center[CTL];
+    if (count==1) mix=0;
+    else if (count || v->hit_fx.detune) {
+        analog_pair(t,v,m,&inc1,&inc2);
+        mix=64;
+        if (count==3) analog_center(center,n,wave,v,m->inc,pw);
+    }
     int32_t m2 = mix * 258, m1 = 32767 - m2;                    /* osc mix Q15 */
     int32_t nz = noise * 200, drv = p[P_E6];
     uint32_t ph0 = v->ph[0], ph1 = v->ph[1];                  /* state in locals: out[] may alias v->s[] */
@@ -163,6 +199,7 @@ static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t
         ph0 += inc1;
         ph1 += inc2;
         s = mulq15(a, m1) + mulq15(b, m2);
+        if (count==3) s+=mulq15(center[i]-s,10923);
         if (nz)
             s += mulq15((int32_t)(noise32(&nst) >> 17) - 16384, nz);
         if (drv)
@@ -190,14 +227,28 @@ static __attribute__((noinline)) void analog_render_f(track_t *t, voice_t *v, in
     analog_osc(t, v, out, n, m, (uint32_t)t->p[P_FTYPE]);
 }
 
+static __attribute__((noinline)) int analog_wings(const track_t *t, const voice_t *v,
+    const vmod_t *m, uint32_t *down, uint32_t *up)
+{
+    if (v->hit_fx.detune || v->hit_fx.unison) {
+        analog_pair(t,v,m,down,up);
+        return v->hit_fx.unison==1 ? 0 : v->hit_fx.unison==2 ? 32767 : 21845;
+    }
+    int spread=t->p[P_E1];
+    *down=cents_inc(m->pitch16,-spread,m->fine);
+    *up=cents_inc(m->pitch16,spread,m->fine);
+    return t->p[P_E2]*258;
+}
+
 /* Three band-limited saws, symmetric detune, one voice and one filter.
  * MIX crossfades the centre and the two wings. */
 static __attribute__((noinline)) void analog_super(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
     const int16_t *p=t->p;
     uint32_t a=v->ph[0], b=v->ph[1], c=v->ph[2];
-    int spread=p[P_E1], wet=p[P_E2]*258, drive=32768+p[P_E6]*512;
-    uint32_t down=cents_inc(m->pitch16,-spread,m->fine), up=cents_inc(m->pitch16,spread,m->fine);
+    int drive=32768+p[P_E6]*512;
+    uint32_t down,up;
+    int wet=analog_wings(t,v,m,&down,&up);
     int32_t z1=v->s[0], z2=v->s[1], noise=v->s[2];
     tsvf_t f;
     tsvf_coef(&f,(p[P_E4]<<8)+m->cutoff+(p[P_E7]*(v->pitch16-960)>>4),p[P_E5]);

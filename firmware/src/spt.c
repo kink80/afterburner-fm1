@@ -228,15 +228,18 @@ static void spt_replace_source(uint32_t t,const char *src,uint32_t len)
 typedef struct {
     uint32_t bnum, bden;                 /* begin: the window's cycle + bnum / bden */
     uint32_t ec, enm, eden;              /* end: cycle ec + enm / eden */
-    uint8_t note, vel;
-    uint16_t cell;
+    /* MIDI data uses seven bits each. Cell numbers count source tokens. */
+    uint32_t note:7, vel:7, cell:11, detune:7;
 } spt_ev;
+_Static_assert(SPT_CODE_MAX<2048 && sizeof(spt_ev)==24,"packed pattern event");
 typedef struct {
     volatile uint32_t win;               /* the window held; SPT_NONE while the main loop writes the slot */
     uint16_t ver, ep;                    /* the code version (spt_sw_ver) and PLAY (spt_ep) it was fetched for */
-    uint32_t n;
+    uint8_t n;
+    hit_fx_t fx;                         /* UNISON and VIBRATO are constant within a window */
     spt_ev ev[SPT_WIN_MAX];              /* by begin */
 } spt_slot;
+_Static_assert(sizeof(spt_slot)==12+24*SPT_WIN_MAX,"packed pattern window");
 typedef struct { uint32_t c, num, den; uint8_t note; uint16_t cell; } spt_off;
 typedef struct { const char *msg; uint32_t dropped; } spt_stat;
 
@@ -306,7 +309,7 @@ static void spt_release(track_t *tr)
     }
 }
 
-static void spt_note(track_t *tr, uint32_t t, const spt_ev *e)
+static void spt_note(track_t *tr, uint32_t t, const spt_ev *e, hit_fx_t fx)
 {
     uint32_t i;
     if (tr->p[P_MUTE])
@@ -323,7 +326,9 @@ static void spt_note(track_t *tr, uint32_t t, const spt_ev *e)
     }
     spt_offq[t][i] = (spt_off){e->ec, e->enm, e->eden, e->note, e->cell};
     spt_nq[t]++;
-    trk_note_on(tr, e->note, e->vel);
+    fx.pattern=1;
+    fx.detune=e->detune;
+    trk_note_on_fx(tr, e->note, e->vel, fx);
     SPT_TRACE(t, e->note, e->vel, 1);
 }
 
@@ -342,7 +347,7 @@ static void spt_play(track_t *tr, uint32_t t, uint32_t w)
         if (spt_before(cw, e->bnum, e->bden, spt_c0, spt_s0))
             spt_late[t]++;
         else
-            spt_note(tr, t, e);
+            spt_note(tr, t, e, s->fx);
     }
 }
 
@@ -594,11 +599,13 @@ static sp_time spt_at(uint32_t w)
 
 #include "harmony.c"
 
-/* Apply timing to the fully voiced window. Stay inside both the original
- * gate and the query window so an edit cannot orphan an off or drop a
+/* Sample note controls after repeats, subdivisions and voicing, before
+ * timing jitter. Keep delayed notes inside the gate and query window
+ * so an edit cannot orphan an off or drop a
  * delayed note at the next window. Keep clean events rational and exact. */
-static void spt_feel(uint32_t t,uint32_t w,spt_ev *ev,unsigned count)
+static void spt_feel(uint32_t t,uint32_t w,spt_ev *ev,unsigned count,hit_fx_t *fx)
 {
+    *fx=(hit_fx_t){0};
     const pfx_plan *p=&pfx_pending[t];
     if (!p->total || p->ver!=spt_sw_ver[t] || p->drum!=(trk[t].engine==ENGI_DRUM)) return;
     unsigned bar=w/SPT_WINS, grid=w%SPT_WINS, samples=0;
@@ -614,10 +621,21 @@ static void spt_feel(uint32_t t,uint32_t w,spt_ev *ev,unsigned count)
             pfx_tap o=p->op[lane][j];
             int type=pfx_type(o),amt=pfx_amount(o);
             if (bar%(1u+(o.phase>>4))>(o.phase&15u)) continue;
-            if (type==CP_ACCENT) {
+            if (type==CP_ACCENT || type==CP_DETUNE) {
                 unsigned tick=bar*3584u+(uint64_t)x->bnum*3584u/x->bden;
                 int a=clamp(mx_amount(&p->bank,o.motion,amt*16,tick),0,1600);
-                x->vel=clamp(x->vel+((127-x->vel)*a+800)/1600,1,127);
+                if (type==CP_ACCENT) x->vel=clamp(x->vel+((127-x->vel)*a+800)/1600,1,127);
+                else if (!p->drum) {
+                    const mx_src *s=o.motion>=MX_FIRST ? &p->bank.src[o.motion-MX_FIRST] : 0;
+                    int width=(a+8)/16;
+                    if (s && s->shape==MX_NOTE)
+                        width=s->lo+(mx_rand(w*2971u+t*563u+i*73u+j)*(s->hi-s->lo+1)>>12);
+                    x->detune=width+1;
+                }
+            } else if (type==CP_UNISON && !p->drum) fx->unison=amt;
+            else if (type==CP_VIB && !p->drum) {
+                fx->vibrato=amt;
+                fx->rate=1+(o.code>>13);
             } else if (type==CP_STRUM && !p->drum) gap+=amt;
             else if (type==CP_HUMAN) {
                 unsigned seed=w*2971u+t*563u+i*73u+j;
@@ -683,7 +701,7 @@ static void spt_fill(uint32_t t, uint32_t w, uint16_t ep)
             continue;
         }
         x = (spt_ev){(uint32_t)bn, (uint32_t)e->begin.den, (uint32_t)ec, (uint32_t)(e->end.num - ec * e->end.den),
-                     (uint32_t)e->end.den, e->note, e->velocity, e->cell};
+                     (uint32_t)e->end.den, e->note, e->velocity, e->cell, 0};
         /* Resolve only panel sources. A transpose (octave or HARM) is
          * chromatic and applies after the source degree is resolved. */
         int raw = e->source_note ? e->source_note-1 : e->note;
@@ -702,7 +720,7 @@ static void spt_fill(uint32_t t, uint32_t w, uint16_t ep)
             m++;
         }
     }
-    spt_feel(t,w,s->ev,m);
+    spt_feel(t,w,s->ev,m,&s->fx);
     s->n = m;
     s->ver = spt_sw_ver[t];
     s->ep = ep;
