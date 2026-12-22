@@ -1352,6 +1352,89 @@ static int native_tools(void)
 }
 
 
+/* ANGLE's Acid row, on the trace channel. The two expected cycles come
+ * from the original four-slider ribbon, before conversion to steps. */
+static int native_rib(void)
+{
+    static const char acid[]="// FM1 NOTES 1\n"
+        "// 0 16 0 16 0 2 fx=4 28 39 1 1 18 1 1 1 30 80 1 1 d=1 5 26 66 1 1 home= 256 257 258 259 bars=1\n"
+        "note(\"55 62 53 56 53 53 56 57 55 60 57 53 58 62 61 53\")";
+    static const uint8_t expected[][16]={
+        {55,62,53,56,53,53,56,57,55,60,57,53,58,62,61,53},
+        {57,61,58,55,59,59,58,62,62,60,61,53,59,56,56,56}
+    };
+    int bad=0;
+    home_with(acid); stop_transport(); harmony=(hm_song){0};
+    cp_pins pins=cp_get(0)->pins;
+    press(B_SEQ); press(B_LFO); press(B_ENV);
+    cp_track *p=cp_get(0);
+    bad+=check("SEQ LFO ENV selects live RIB with the Acid source and four FX",
+        !p->locked && p->row->gen==GEN_RIB && p->row->len==16 && cp_count(p->row)==4 &&
+        !spt_part[0].slider_count && has(spt_source(0),"note(irand(10).add(-7).seg(16).add(60)).rib(46,1)"));
+    press(B_REC); map_home(1,0); press(B_HOME); frames(64);
+    bad+=check("RIB owns Home without printing or overwriting pins",
+        card_is(0,"RANGE|10") && card_is(1,"SHIFT|-7") && card_is(2,"STEPS|16") &&
+        card_is(3,"CYCLE|46") && !memcmp(&cp_get(0)->pins,&pins,sizeof pins) &&
+        !memcmp(gen_rib_preview(cp_get(0)->row),expected[0],16));
+
+    int32_t audio[2*CTL];
+    uint32_t win=spt_bar()/16, change=19*win+win/2;
+    ntn=now=0;
+    transport_req=1;
+    while (now<48*win) {
+        if (now>=change && now-CTL<change) turn(EN_K4,1);
+        if (!(now/CTL%22)) spt_service();
+        mix_block(audio,CTL);
+        now+=CTL;
+    }
+    transport_req=2; mix_block(audio,CTL);
+    int ok=1, count=0;
+    for (unsigned i=0;i<ntn;i++) if (tn[i].on) {
+        ok &= tn[i].note==expected[count>=20][count%16];
+        count++;
+    }
+    spt_stat st=spt_status(0);
+    bad+=check("K4 switches 46 to 47 next window and repeats the new cycle",
+        ok && count==48 && !st.dropped && !*st.msg && card_is(3,"CYCLE|47") &&
+        !memcmp(gen_rib_preview(cp_get(0)->row),expected[1],16));
+
+    for (int i=0;i<4;i++) turn(EN_K1+i,-128);
+    bad+=check("Home clamps all RIB minima including signed SHIFT and cycle zero",
+        has(spt_source(0),"note(irand(1).add(-9).seg(1).add(60)).rib(0,1)"));
+    press(B_SEQ);
+    for (int i=0;i<4;i++) turn(EN_K1+i,128);
+    sp_event ev[32];
+    int n=sp_query(&spt_part[0],spt_at(16),spt_at(32),ev,32,NULL);
+    const uint8_t *preview=gen_rib_preview(cp_get(0)->row);
+    ok=n==32;
+    for (int i=0;i<n;i++) ok &= ev[i].note==preview[i];
+    bad+=check("SEQ maxima play 32 steps of cycle 127 with a matching preview",
+        ok && has(spt_source(0),"note(irand(15).add(0).seg(32).add(60)).rib(127,1)"));
+
+    press(B_ARP); turn(EN_SELECT,-32); turn(EN_K1,1);
+    press(B_FX); turn(EN_SELECT,-32); turn(EN_K2,1); map_home(3,0);
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0)); spt_clear(0);
+    int failed=load(0,saved);
+    p=cp_get(0);
+    bad+=check("RIB reload keeps edited ARP notes, FX, controls and saved pins",
+        !failed && !p->locked && p->cells[0].note==57 && p->row->ops[0].amount==40 &&
+        p->row->gen==GEN_RIB && p->row->knob[3]==127 && !memcmp(&p->pins,&pins,sizeof pins));
+    char *suffix=strstr(saved,".rib(127,1)");
+    if (suffix) suffix[7]='6';
+    bad+=check("panel decoder rejects a mismatched RIB expression",suffix && !cp_accept(0,saved,strlen(saved)));
+    press(B_SEQ); press(B_ENV); press(B_HOME); frames(64);
+    bad+=check("leaving RIB restores edited notes and all original Home controls",
+        has(spt_source(0),"note(\"56 62 53") && card_is(0,"ACID ENV|40") && card_is(1,"DRIVE|1") &&
+        card_is(2,"DUCK|80") && card_is(3,"VOL|66"));
+    turn(EN_K1,1);
+    bad+=check("restored K1 changes the Acid envelope",cp_get(0)->row->ops[0].amount==41);
+    turn(EN_ALGO,3); press(B_SEQ); press(B_ENV); press(B_LFO); press(B_ENV);
+    bad+=check("drum lanes skip RIB after STRUCT",cp_get(3)->drum && !cp_get(3)->row->gen);
+    press(B_HOME); home_with(NULL); stop_transport();
+    return bad;
+}
+
 static int continuous_pitch(void)
 {
     int bad=0;
@@ -1878,6 +1961,7 @@ int main(void)
     bad += value_patterns();
     bad += direct_controls();
     bad += native_tools();
+    bad += native_rib();
     bad += oscillator_effects();
     bad += continuous_pitch();
     bad += native_fx_audio();

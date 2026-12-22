@@ -29,6 +29,11 @@ static int cp_pin_target(const cp_track *p)
 
 static void cp_assign(cp_track *p,const int *k,int sel)
 {
+    if (p->row[0].gen==GEN_RIB) {
+        /* A short EDIT alone must still delete an FX slot. */
+        if (sel || k[0] || k[1] || k[2] || k[3]) pin_edit.used=1;
+        return;
+    }
     int rhythm=cp.page==CP_RHYTHM;
     int first=rhythm ? PIN_HITS : p->row[cp.lane].ops[cp.slot].type==CP_REV ? PIN_EVERY : PIN_AMOUNT;
     int count=(rhythm ? PIN_RATE : cp_motion(p->row[cp.lane].ops[cp.slot].type) ?
@@ -59,10 +64,16 @@ static void cp_assign(cp_track *p,const int *k,int sel)
     }
 }
 
+/* RIB temporarily occupies Home without overwriting the track's pins. */
+static int cp_home_key(const cp_track *p,int k)
+{
+    return p->row[0].gen==GEN_RIB ? pin_id(0,0,PIN_HITS+k) : p->pins.key[k];
+}
+
 static void cp_home_turn(int k,int delta)
 {
     cp_track *p=cp_get(song.sel);
-    int key=p->pins.key[k];
+    int key=cp_home_key(p,k);
     if (!key) {
         ui_message("SEQ  HOLD EDIT + KNOB");
         return;
@@ -109,7 +120,7 @@ static const char *cp_pin_label(const cp_track *p,int key)
 static void cp_home_column(int k)
 {
     const cp_track *p=cp_get(song.sel);
-    int key=p->pins.key[k];
+    int key=cp_home_key(p,k);
     if (!key) {
         char label[]="K1";
         label[1]+=k;
@@ -124,9 +135,11 @@ static void cp_home_column(int k)
     char b[16],label[12];
     if (kind>=PIN_HITS && r->gen) {
         int i=kind-PIN_HITS;
-        v=r->knob[i]; lo=gen_lo[r->gen][i]; hi=gen_hi[r->gen][i];
+        v=gen_value(r,i,r->knob[i]);
+        lo=gen_value(r,i,gen_lo[r->gen][i]);
+        hi=gen_value(r,i,gen_hi[r->gen][i]);
         value=gen_label(r,i);
-        if (i==3) { v*=10; lo*=10; hi*=10; unit="%"; }
+        if (i==3 && r->gen!=GEN_RIB) unit="%";
     } else switch (kind) {
     case PIN_HITS: v=r->hits; hi=r->steps; if (!v) value="OFF"; break;
     case PIN_DIVS: v=r->steps; lo=1; hi=CP_EUCLID_MAX; break;

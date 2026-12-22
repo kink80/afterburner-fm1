@@ -1,6 +1,6 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.7.0 reports `AFTERBURNER v0.7.0-s25`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.8.0 reports `AFTERBURNER v0.8.0-s26`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.
@@ -15,10 +15,15 @@ drum lanes, FX settings and Home assignments before transfer. ARP opens
 the notes or drum lanes, SEQ changes the rhythm and FX opens the stack.
 HOME shows the selected instrument and its assigned controls.
 
-For example, a ribbon generator can choose bar 46 of a melody on the
-phone. Export the resulting notes as one repeating row. For a beat at
-position 2 of 32 across two bars, place a hit on the third step of a
-32-step row. Both results can be edited with the keys.
+For a repeating random melody, select [RIB in SEQ](DEVICE.md#live-rib-on-angle)
+on a melodic row. The panel stores the original cells, FX and Home pins
+alongside the four live settings. At the ANGLE defaults it generates
+`note(irand(10).add(-7).seg(16).add(60)).rib(46,1)`. The track's Harmony
+settings resolve the resulting notes during playback. Turning K4 selects
+a new source cycle without replacing the ARP cells.
+
+For a beat at position 2 of 32 across two bars, place a hit on the third
+step of a 32-step row.
 
 The internal format still combines panel metadata with playback data.
 A nonempty upload must decode for the selected instrument and regenerate
@@ -30,7 +35,8 @@ valid tracks in that project still load.
 
 The expressions below illustrate timing in the underlying engine.
 They are not upload payloads. An importer can render supported expressions
-into a finite pattern. Live source controls do not transfer to Home.
+into a finite pattern. The native RIB controls come from the panel settings.
+An imported expression's sliders do not transfer to Home.
 
 ### Ribbon loops and beats
 
