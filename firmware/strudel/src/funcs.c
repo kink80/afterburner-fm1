@@ -82,6 +82,7 @@ static uint32_t first_played(const node_hdr *h)
     case N_EVERY: return 1;   /* count, pattern, transformed pattern */
     case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: case N_SEGMENT: case N_DEGRADE: case N_POLY:
     case N_PLY: case N_ITER: case N_MASK: case N_BIND: case N_COMPRESS: case N_REPEAT: case N_REV:
+    case N_PRESS: case N_ZOOM: case N_BITE: case N_ECHO:
     case N_EUCLID: case N_RIBBON: case N_BEAT: return h->nkids - 1u;
     default: return h->nkids;   /* literal, generated or computed values */
     }
@@ -105,7 +106,7 @@ static int map_node(mapc_t *m, node_t *slot, uint32_t depth)
         val_rename(v, V_NUM, m->to);
         return 0;
     }
-    case N_PARAM: case N_BOUND: case N_OP: case N_TONAL: {
+    case N_SQUEEZE: case N_PARAM: case N_BOUND: case N_OP: case N_TONAL: {
         node_t r = n_rename(m->p, *slot, m->to);
         if (!r) return map_fail(m, ": " SP_MSG_TREE_FULL);
         node_at(m->p, r)->mark = 1;
@@ -238,7 +239,7 @@ static uint16_t pf_node(pf_t *w, node_t n, uint32_t depth)
             if (k & V_CONTROLS) f |= (uint16_t)((k & V_CONTROLS & ~V_N) | V_NOTE);
         }
         break;
-    case N_PARAM: case N_BOUND:
+    case N_SQUEEZE: case N_PARAM: case N_BOUND:
         f = PF_UNKNOWN;
         break;
     default:
@@ -459,6 +460,140 @@ static node_t b_beat(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (
 static node_t b_euclid(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_euclid(p, a[0].pat, a[1].pat, 0, self); }
 static node_t b_euclid_rot(sp_part *p, const arg_t *a, node_t self, sp_error *err) { (void)err; return n_euclid(p, a[0].pat, a[1].pat, a[2].pat, self); }
 
+/* Time combinators. Build a shared tree once, binding nonliteral arguments
+ * at query time so both changes of speed see the same factor. */
+static node_t number(sp_part *p, int num, int den)
+{
+    return n_pure_with(p, 0, V_NUM, (sp_time){num, den});
+}
+
+static node_t parameter(sp_part *p, node_t a)
+{
+    return a && !is_pure(p, a) ? n_bound(p) : a;
+}
+
+static node_t let_arg(sp_part *p, node_t a, node_t x, node_t body)
+{
+    return x == a ? body : n_bind(p, a, x, body);
+}
+
+static node_t b_palindrome(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)a; (void)err;
+    return n_every(p, number(p, 2, 1), self, n_rev(p, self), EVERY_LAST);
+}
+
+static node_t b_brak(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)a; (void)err;
+    node_t k[] = {self, n_silence(p)};
+    node_t alt = n_late(p, number(p, 1, 4), n_fastcat(p, k, 2));
+    return n_every(p, number(p, 2, 1), self, alt, EVERY_BRAK);
+}
+
+static node_t change_speed(sp_part *p, const arg_t *a, node_t self, sp_error *err, int outside)
+{
+    node_t f = parameter(p, a[0].pat);
+    node_t inner = outside ? n_fast(p, f, self) : n_slow(p, f, self);
+    node_t result = func_apply(p, a[1].fn, inner, err);
+    return let_arg(p, a[0].pat, f, outside ? n_slow(p, f, result) : n_fast(p, f, result));
+}
+
+static node_t b_inside(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    return change_speed(p, a, self, err, 0);
+}
+
+static node_t b_outside(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    return change_speed(p, a, self, err, 1);
+}
+
+/* swingBy(x,n) = inside(n, late(seq(0, x/2))). */
+static node_t swing_by(sp_part *p, node_t x, node_t n, node_t self)
+{
+    node_t f = parameter(p, n), amount = parameter(p, x);
+    node_t offsets[] = {number(p, 0, 1), n_op(p, OP_DIV, number(p, 2, 1), amount)};
+    node_t shifted = n_late(p, n_fastcat(p, offsets, 2), n_slow(p, f, self));
+    return let_arg(p, x, amount, let_arg(p, n, f, n_fast(p, f, shifted)));
+}
+
+static node_t b_swing_by(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    return swing_by(p, a[0].pat, a[1].pat, self);
+}
+
+static node_t b_swing(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    return swing_by(p, number(p, 1, 3), a[0].pat, self);
+}
+
+static node_t b_press_by(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    return n_press(p, a[0].pat, self);
+}
+
+static node_t b_press(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)a; (void)err;
+    return n_press(p, number(p, 1, 2), self);
+}
+
+static node_t b_zoom(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    return n_pair_args(p, N_ZOOM, a[0].pat, a[1].pat, self);
+}
+
+static node_t b_linger(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    node_t t = parameter(p, a[0].pat);
+    node_t zoom = n_pair_args(p, N_ZOOM, number(p, 0, 1), t, self);
+    return let_arg(p, a[0].pat, t, n_slow(p, t, zoom));
+}
+
+static node_t b_bite(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    return n_pair_args(p, N_BITE, a[1].pat, a[0].pat, self);
+}
+
+/* Compile successive transformations, without evaluating the source.
+ * The bound value is the event being subdivided by squeezeJoin. */
+static node_t b_ply_with(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    node_t steps[17];
+    node_t count = parameter(p, a[0].pat);
+    if (!count) return 0;
+    int live = count != a[0].pat;
+    /* A variable count needs all possible branches in the tree. Limit
+     * those to eight to leave room for the enclosing nodes on device. */
+    int64_t max = 8;
+    if (!live && (every_count(node_payload(node_at(p, count)), &max) || max > 16))
+        return fail(err, "plyWith: use a count of 1..16");
+    steps[0] = count;
+    steps[1] = n_bound(p);
+    for (int i = 2; i <= max; i++)
+        if (!(steps[i] = func_apply(p, a[1].fn, steps[i - 1], err))) return 0;
+    node_t cat = n_fastcat(p, steps + !live, (uint32_t)max + live);
+    if (!cat) return 0;
+    if (live) node_at(p, cat)->kind = N_PLYCAT;
+    node_t r = n_bind(p, self, steps[1], cat);
+    if (r) node_at(p, r)->kind = N_SQUEEZE;
+    return let_arg(p, a[0].pat, count, r);
+}
+
+static node_t b_echo(sp_part *p, const arg_t *a, node_t self, sp_error *err)
+{
+    (void)err;
+    node_t kids[] = {a[0].pat, a[1].pat, a[2].pat, self};
+    return n_echo(p, kids);
+}
+
 /* off(time, f) = stack(pat, f(pat.late(time))), register'd: with a pure time, directly; else
  * time.fmap(t => stack(pat, f(pat.late(t)))).innerJoin(), f's result built once, reading t */
 static node_t b_off(sp_part *p, const arg_t *a, node_t self, sp_error *err)
@@ -626,6 +761,20 @@ static const func_t funcs[] = {
     {"almostNever", 1, {A_FUNC}, 1, b_almost_never},
     {"almostAlways", 1, {A_FUNC}, 1, b_almost_always},
     {"rev", 0, {A_PAT}, 1, b_rev},
+    {"palindrome", 0, {A_PAT}, 1, b_palindrome},
+    {"brak", 0, {A_PAT}, 1, b_brak},
+    {"inside", 2, {A_PAT, A_FUNC}, 1, b_inside},
+    {"outside", 2, {A_PAT, A_FUNC}, 1, b_outside},
+    {"swingBy", 2, {A_PAT, A_PAT}, 1, b_swing_by},
+    {"swing", 1, {A_PAT}, 1, b_swing},
+    {"pressBy", 1, {A_PAT}, 1, b_press_by},
+    {"press", 0, {A_PAT}, 1, b_press},
+    {"zoom", 2, {A_PAT, A_PAT}, 1, b_zoom},
+    {"linger", 1, {A_PAT}, 1, b_linger},
+    {"bite", 2, {A_PAT, A_PAT}, 1, b_bite},
+    {"plyWith", 2, {A_PAT, A_FUNC}, 1, b_ply_with},
+    {"plywith", 2, {A_PAT, A_FUNC}, 1, b_ply_with},
+    {"echo", 3, {A_PAT, A_PAT, A_PAT}, 1, b_echo},
     {"ply", 1, {A_PAT}, 1, b_ply},
     {"iter", 1, {A_PAT}, 1, b_iter},
     {"off", 2, {A_PAT, A_FUNC}, 1, b_off},

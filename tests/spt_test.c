@@ -393,6 +393,62 @@ static void ribbon_beat_test(void)
     CHECK(same(1, p0, now), "beat starts at step 2 and lasts one sixteenth");
 }
 
+/* Compare the sixteenth-at-a-time scheduler with whole-cycle queries.
+ * All six parts share the query workspace, including the live count. */
+static void pattern_effects_test(void)
+{
+    static const char *const code[] = {
+        "n(irand(10).seg(16)).scale(\"c:minor\").rib(46,1).bite(4,\"0 0 2 1\")",
+        "note(\"60 61 62 63\").inside(2,rev).press().palindrome()",
+        "note(\"48 49 50 51\").zoom(.25,.75).linger(.5)",
+        "note(60).plyWith(slider(2,1,8,1),x=>x.add(note(2)))",
+        "note(36).beat(0,4).clip(.25).echo(3,1/8,.5)",
+        "note(\"70*8\").clip(.5).swing(4)"
+    };
+    sp_error e;
+    uint32_t tree = 0;
+    fresh();
+    for (uint32_t t = 0; t < NTRK; t++) {
+        if (load(t, code[t], &e)) {
+            printf("FAIL effects T%u: %s\n", t + 1, e.msg);
+            fails++;
+            return;
+        }
+        tree += sp__tree_used(&spt_part[t]);
+    }
+    spt_slider_turn(3, 0, 2);
+    sp__scratch_peak_reset();
+    sp__visit_peak_reset();
+    run(PASS_BLOCKS);
+    play();
+    run(blocks_of(2 * BAR120) + 2);
+    printf("effects: tree %u, playback scratch %u, visits %u, depth %u\n",
+           tree, sp__scratch_peak(), sp__visit_peak(), sp__depth_peak());
+    CHECK(has_on(0, 51, p0) && has_on(0, 51, at_of(T(1, 4))), "bite repeats the first ANGLE slice");
+    CHECK(has_on(1, 61, at_of(T(1, 8))), "press follows the inside reversal");
+    CHECK(has_on(2, 49, p0) && has_on(2, 49, at_of(T(1, 2))), "linger repeats the zoomed fragment");
+    CHECK(has_on(3, 66, at_of(T(3, 4))), "the live plyWith count selects four notes");
+    CHECK(has_on(4, 36, at_of(T(1, 8))), "echo adds a delayed note");
+    CHECK(has_on(5, 70, at_of(T(1, 6))), "swing delays alternate eighths");
+    for (uint32_t t = 0; t < NTRK; t++) {
+        nwant = 0;
+        want_events(t, &spt_part[t], T(0, 1), T(3, 1), SPT_NONE, now);
+        CHECK(same(t, p0, now), "effects play the whole-cycle events in small windows");
+    }
+#ifdef STRUDEL_DEVICE
+    /* The panel preflights one cycle with the real event and scratch caps. */
+    const char *edge = "note(60).echo(16,0,1)";
+    const char *dense = "note(\"60,64,67\").echo(6,0,1)";
+    const char *burst = "note(\"60*64\").echo(16,0,1).echo(16,0,1)";
+    CHECK(spt_try_load(0, edge, text_len(edge), &e, 1) == 0, "sixteen hits fit in one playback window");
+    CHECK(spt_try_load(0, dense, text_len(dense), &e, 1) < 0 && has(e.msg, "more events than max"),
+          "eighteen hits exceed the event limit");
+    CHECK(spt_try_load(0, burst, text_len(burst), &e, 1) < 0 && has(e.msg, "scratch pool"),
+          "an oversized echo stack reports scratch exhaustion");
+    CHECK(code_is(0, edge), "failed preflight keeps the previous pattern");
+#endif
+}
+
 /* 120 -> 90 BPM in bar 3, 64 samples after its start (a block start, 176448 samples from PLAY): 32 samples into
  * Felucca's step 1 (its step 0 counts from the end of PLAY's block), as its steps and the click keep them; the bar
  * at 90 BPM, 117600 samples, from 176384 (tempo_follow_test: many more) */
@@ -1556,6 +1612,7 @@ int main(int argc, char **argv)
     ext_late_test(120, 4, PASS_BLOCKS);           /* (clock_test's scenario, on its own, at every phase) */
     ext_late_test(133, 64, 2);                    /* (a pulse 828.9 samples: no whole number) */
     ribbon_beat_test();
+    pattern_effects_test();
     if (fails) {
         printf("spt_test: %d failed\n", fails);
         return 1;

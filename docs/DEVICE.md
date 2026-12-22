@@ -1,7 +1,7 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.5.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.5.0-s23` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.6.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.6.0-s24` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
@@ -37,8 +37,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.5.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.5.0).
+Download the matching **source archive**, **afterburner-0.6.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.6.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -51,13 +51,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.5.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.6.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.5.0.fwsc
+python tools/fm1_install.py afterburner-0.6.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -111,7 +111,7 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s23 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s24 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
@@ -119,6 +119,7 @@ or ADD. Use 0.3.0 or later for chance on a whole group. Use 0.4.0 or later
 for patterns with automated DETUNE, UNISON, VIBRATO or PITCH. Earlier
 versions may open these patterns as read-only code or skip their effects.
 Uploaded patterns using [`.rib()`, `.ribbon()` or `.beat()`](STRUDEL.md#ribbon-loops-and-beats-in-uploaded-code) require 0.5.0 or later.
+Use 0.6.0 or later for [groove, slices and note repeats](STRUDEL.md#groove-slices-and-note-repeats) in uploaded code.
 
 To fit all six instruments, hardware delay is capped at about 500 ms
 (previously 743 ms). The legacy slicer buffer is 23 ms per part

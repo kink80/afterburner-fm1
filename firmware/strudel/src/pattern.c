@@ -304,6 +304,8 @@ node_t n_pair_args(sp_part *p, uint8_t kind, node_t a, node_t b, node_t pat)
     return list(p, kind, k, 3);
 }
 
+node_t n_echo(sp_part *p, const node_t *kids) { return list(p, N_ECHO, kids, 4); }
+
 node_t n_euclid(sp_part *p, node_t pulses, node_t steps, node_t rotation, node_t pat)
 {
     node_t k[4] = {pulses, steps, rotation, pat};
@@ -434,7 +436,7 @@ haps_t pure_haps(qctx_t *q, const value_t *v, span_t s)
 }
 
 /* Strudel's _early: query time + t, hap time - t */
-static SP_NOINLINE haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s)
+SP_NOINLINE haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s)
 {
     haps_t r = {scratch_mark(), 0};
     int e = 0;
@@ -448,12 +450,27 @@ static SP_NOINLINE haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s)
     return r;
 }
 
+/* plyWith binds the count over the whole transformed pattern. Only
+ * the first count transforms are queried, even across a cycle boundary. */
+static int64_t cat_size(qctx_t *q, const node_hdr *h)
+{
+    if (h->kind != N_PLYCAT) return h->nkids;
+    const value_t *v = arg_value(q, h->kid[0]);
+    int64_t count;
+    if (!v || every_count(v, &count) || count >= h->nkids) {
+        q_fail(q, "plyWith: live count must be 1..8");
+        return 0;
+    }
+    return count;
+}
+
 /* slowcat: split at cycles; cycle c plays pattern c mod k, shifted so that
  * each pattern's own cycles are not skipped (Strudel's offset) */
 static SP_NOINLINE haps_t q_slowcat(qctx_t *q, node_t n, span_t s)
 {
     const node_hdr *h = node_at(q->p, n);
-    int64_t k = h->nkids;
+    int64_t k = cat_size(q, h);
+    const node_t *kids = h->kid + (h->kind == N_PLYCAT);
     haps_t acc = {scratch_mark(), 0};
     cycles_t c;
     span_t piece;
@@ -463,7 +480,7 @@ static SP_NOINLINE haps_t q_slowcat(qctx_t *q, node_t n, span_t s)
         int64_t sam = rat_floor(piece.b).num;
         int64_t i = sam % k, fl = sam / k;
         if (i < 0) { i += k; fl--; }
-        settle(&acc, q_early(q, (sp_time){fl - sam, 1}, h->kid[i], piece));
+        settle(&acc, q_early(q, (sp_time){fl - sam, 1}, kids[i], piece));
     }
     return acc;
 }
@@ -544,41 +561,169 @@ static int64_t floor_div(int64_t a, int64_t b)   /* b > 0 */
     return a % b < 0 ? d - 1 : d;
 }
 
-/* _compress(b, e) = _fastGap(1 / (e - b))._late(b): each cycle c of pat plays in
- * [c + b, c + e). Mirrors fastGap's query and hap arithmetic, its min(1) included. */
-static SP_NOINLINE haps_t q_compress(qctx_t *q, node_t n, span_t s)
+/* Translate and scale an interval. Keep the 64-bit rational arithmetic in
+ * one place: compression, zoom and squeezeJoin all need both directions. */
+typedef struct { sp_time start, len, base; } window_t;
+
+static SP_NOINLINE void map_span(span_t *s, const window_t *w, int inverse, int *e)
 {
-    node_hdr *h = node_at(q->p, n);
-    const sp_time *be = node_payload(h);
+    sp_time *ends[] = {&s->b, &s->e};
+    for (int i = 0; i < 2; i++) {
+        sp_time x = *ends[i];
+        *ends[i] = inverse
+            ? rat_add(w->base, rat_div(rat_sub(x, w->start, e), w->len, e), e)
+            : rat_add(w->start, rat_mul(rat_sub(x, w->base, e), w->len, e), e);
+    }
+}
+
+static window_t focus_window(const hap_t *o, int *e)
+{
+    return (window_t){o->whole.b, rat_sub(o->whole.e, o->whole.b, e), rat_floor(o->whole.b)};
+}
+
+span_t focus_in(const hap_t *o, int *e)
+{
+    window_t w = focus_window(o, e);
+    span_t in = o->part;
+    map_span(&in, &w, 1, e);
+    return in;
+}
+
+/* Return from the inner cycle to the outer event and intersect both spans. */
+void focus_out(haps_t *r, const hap_t *o, int *e)
+{
+    window_t w = focus_window(o, e);
+    uint32_t m = 0;
+    for (uint32_t j = 0; j < r->n && !*e; j++) {
+        hap_t *a = &r->h[j];
+        map_span(&a->part, &w, 0, e);
+        if (!span_sect(a->part, o->part, &a->part)) continue;
+        if (a->has_whole) {
+            map_span(&a->whole, &w, 0, e);
+            if (!span_sect(a->whole, o->whole, &a->whole)) continue;
+        }
+        r->h[m++] = *a;
+    }
+    r->n = m;
+}
+
+/* zoom stretches a selected interval to one cycle. Mini-notation's
+ * compress does the reverse, leaving the rest of each cycle silent. */
+static SP_NOINLINE haps_t cycle_window(qctx_t *q, node_t pat, span_t s, sp_time b, sp_time end, int zoom)
+{
     haps_t acc = {scratch_mark(), 0};
     cycles_t c;
     span_t piece;
     int e = 0;
-    sp_time b = be[0], len = rat_sub(be[1], be[0], &e);   /* in (0, 1] */
-    s.b = rat_sub(s.b, b, &e);
-    s.e = rat_sub(s.e, b, &e);
+    sp_time len = rat_sub(end, b, &e);
     cycles_init(&c, s);
-    while (!e && cycles_next(q, &c, &piece)) {
+    while (!e && len.num > 0 && cycles_next(q, &c, &piece)) {
         sp_time d = rat_floor(piece.b);
-        sp_time bpos = rat_min(rat_div(rat_sub(piece.b, d, &e), len, &e), ONE);
-        sp_time epos = rat_min(rat_div(rat_sub(piece.e, d, &e), len, &e), ONE);
-        if (e || rat_cmp(bpos, ONE) >= 0) continue;
-        haps_t r = query(q, h->kid[0], (span_t){rat_add(d, bpos, &e), rat_add(d, epos, &e)});
+        window_t w = {rat_add(d, b, &e), len, d};
+        if (!zoom && !span_sect(piece, (span_t){w.start, rat_add(d, end, &e)}, &piece)) continue;
+        map_span(&piece, &w, !zoom, &e);
+        if (e) break;
+        haps_t r = query(q, pat, piece);
         for (uint32_t i = 0; i < r.n && !e; i++) {
-            hap_t *hp = &r.h[i];
-            sp_time pb = hp->part.b, pe = hp->part.e, cyc = rat_floor(pb);
-            span_t np = {rat_add(cyc, rat_min(rat_mul(rat_sub(pb, cyc, &e), len, &e), ONE), &e),
-                         rat_add(cyc, rat_min(rat_mul(rat_sub(pe, cyc, &e), len, &e), ONE), &e)};
-            if (hp->has_whole) {
-                hp->whole.b = rat_sub(np.b, rat_mul(rat_sub(pb, hp->whole.b, &e), len, &e), &e);
-                hp->whole.e = rat_add(np.e, rat_mul(rat_sub(hp->whole.e, pe, &e), len, &e), &e);
+            hap_t *a = &r.h[i];
+            span_t *sp[] = {&a->part, &a->whole};
+            for (int j = 0; j <= a->has_whole; j++) {
+                if (zoom) {   /* TimeSpan.withCycle uses each span's own start */
+                    w.base = rat_floor(sp[j]->b);
+                    w.start = rat_add(w.base, b, &e);
+                }
+                map_span(sp[j], &w, zoom, &e);
             }
-            hp->part = np;
         }
-        haps_time(r, b, 0, &e);
         settle(&acc, r);
     }
-    if (e) { q_fail(q, MSG_OVERFLOW); acc.n = 0; }
+    if (e) q_fail(q, MSG_OVERFLOW);
+    return acc;
+}
+
+static haps_t apply_zoom(qctx_t *q, node_t n, const value_t *const *args, span_t s)
+{
+    node_hdr *h = node_at(q->p, n);
+    sp_time b, end;
+    if (val_get(args[0], V_NUM, &b) || val_get(args[1], V_NUM, &end) || end.num < 0) {
+        q_fail(q, "zoom/linger: expected a numeric start and nonnegative end");
+        return (haps_t){scratch_mark(), 0};
+    }
+    return cycle_window(q, h->kid[2], s, b, end, 1);
+}
+
+/* index.appLeft(count).squeezeJoin(): the index gives the whole even
+ * when a slice count changes in the middle of it. */
+static SP_NOINLINE haps_t q_bite(qctx_t *q, node_t n, span_t s)
+{
+    node_hdr *h = node_at(q->p, n);
+    haps_t indices = query(q, h->kid[0], s);
+    haps_t res = {indices.h + indices.n, 0};
+    int e = 0;
+    for (uint32_t i = 0; i < indices.n && !e && !q->fail; i++) {
+        hap_t o = indices.h[i];
+        if (!o.has_whole) continue;
+        haps_t counts = query(q, h->kid[1], o.whole);
+        haps_t got = {counts.h + counts.n, 0};
+        for (uint32_t j = 0; j < counts.n && !e && !q->fail; j++) {
+            sp_time idx, count;
+            if (!span_sect(indices.h[i].part, counts.h[j].part, &o.part)) continue;
+            if (val_get(o.v, V_NUM, &idx) || val_get(counts.h[j].v, V_NUM, &count) || count.num <= 0) {
+                q_fail(q, "bite: need a positive count and numeric slices");
+                break;
+            }
+            sp_time b = rat_div(idx, count, &e);
+            b.num %= b.den;
+            sp_time end = rat_add(b, rat_div(ONE, count, &e), &e);
+            span_t in = focus_in(&o, &e);
+            if (e) break;
+            haps_t r = cycle_window(q, h->kid[2], in, b, end, 1);
+            focus_out(&r, &o, &e);
+            settle(&got, r);
+        }
+        settle(&res, got);
+    }
+    if (e) q_fail(q, MSG_OVERFLOW);
+    haps_t r = {indices.h, 0};
+    settle(&r, res);
+    return r;
+}
+
+/* Feedback from a live knob can have a denominator of 65536. Bound
+ * growing powers before they overflow the next multiply or MIDI scaling.
+ * Keep small rational gains exact, including half-velocity ties. */
+static sp_time echo_gain(sp_time x, int *e)
+{
+    if (x.den <= (1LL << 30) && x.num >= -(1LL << 30) && x.num <= (1LL << 30)) return x;
+    int32_t q16;
+    if (rat_q16(x, &q16)) { *e = 1; return ZERO; }
+    return rat(q16, 65536, e);
+}
+
+/* Re-query each delayed voice. Echo sets gain, including unity on the dry hit. */
+static SP_NOINLINE haps_t apply_echo(qctx_t *q, node_t n, const value_t *const *args, span_t s)
+{
+    haps_t acc = {scratch_mark(), 0};
+    int64_t count;
+    sp_time delay, feedback, shift = ZERO, gain = ONE;
+    if (every_count(args[0], &count) || count > 16 ||
+        val_get(args[1], V_NUM, &delay) || val_get(args[2], V_NUM, &feedback)) {
+        q_fail(q, "echo: count 1..16, numeric delay and feedback");
+        return acc;
+    }
+    int e = 0;
+    feedback = echo_gain(feedback, &e);
+    for (int i = 0; i < count && !q->fail; i++) {
+        if (i) {
+            shift = rat_sub(shift, delay, &e);
+            gain = echo_gain(rat_mul(gain, feedback, &e), &e);
+            if (e) { q_fail(q, MSG_OVERFLOW); break; }
+        }
+        haps_t r = q_early(q, shift, node_at(q->p, n)->kid[3], s);
+        for (uint32_t j = 0; j < r.n && !q->fail; j++)
+            r.h[j].v = val_with(q, r.h[j].v, V_GAIN, gain);
+        settle(&acc, r);
+    }
     return acc;
 }
 
@@ -644,9 +789,8 @@ SP_NOINLINE haps_t with_args(qctx_t *q, node_t n, span_t s, applyn_t f)
     uint32_t nargs = h->nkids - 1u, pure = 1;
     const value_t *vals[3] = {0, 0, 0};
     for (uint32_t i = 0; i < nargs; i++) {
-        node_hdr *a = node_at(q->p, h->kid[i]);
-        if (a->kind != N_PURE) pure = 0;
-        else vals[i] = node_payload(a);
+        vals[i] = arg_value(q, h->kid[i]);
+        if (!vals[i]) pure = 0;
     }
     if (pure) return f(q, n, vals, s);
     return join_level(q, n, nargs, 0, vals, 0, s, s, f);
@@ -672,11 +816,52 @@ static int fixed_grid(const sp_part *p, node_t pat)
     return h->kind == N_FAST && node_at(p, h->kid[0])->kind == N_PURE && node_at(p, h->kid[1])->kind == N_PURE;
 }
 
-/* Timing only, for pure(1).slow(cycles) in ribbon. */
+/* Timing only, for ribbon and subdivisions of an event. */
 static haps_t q_unit(qctx_t *q, node_t n, span_t s)
 {
     (void)n;
     return pure_haps(q, 0, s);
+}
+
+/* Both operators squeeze an inner rhythm into the original event.
+ * pressBy keeps only the last (1 - f) of it. */
+static SP_NOINLINE haps_t apply_ply(qctx_t *q, node_t n, const value_t *arg, span_t s)
+{
+    node_hdr *h = node_at(q->p, n);
+    haps_t acc = {scratch_mark(), 0};
+    sp_time f;
+    int e = 0;
+    if (val_fields(arg) != V_NUM || val_get(arg, V_NUM, &f)) {
+        q_fail(q, h->kind == N_PRESS ? "press: argument is not a number" : "ply: argument is not a number");
+        return acc;
+    }
+    int press = h->kind == N_PRESS;
+    if (press ? (f.num < 0 || rat_cmp(f, ONE) >= 0) : !f.num) return acc;
+    haps_t outer = query(q, h->kid[1], s);
+    haps_t res = {outer.h + outer.n, 0};
+    for (uint32_t i = 0; i < outer.n && !q->fail && !e; i++) {
+        const hap_t *o = &outer.h[i];
+        if (!o->has_whole) continue;
+        span_t in = focus_in(o, &e);
+        if (e) break;
+        haps_t r = press ? pure_haps(q, o->v, in) : q_fast(q, f, q_unit, n, in);
+        uint32_t m = 0;
+        for (uint32_t j = 0; j < r.n; j++) {
+            hap_t *a = &r.h[j];
+            a->v = o->v;
+            if (press) {
+                a->whole.b = rat_add(a->whole.b, f, &e);
+                if (!span_sect(a->part, a->whole, &a->part)) continue;
+            }
+            r.h[m++] = *a;
+        }
+        r.n = m;
+        focus_out(&r, o, &e);
+        settle(&res, r);
+    }
+    if (e) q_fail(q, MSG_OVERFLOW);
+    settle(&acc, res);
+    return acc;
 }
 
 /* ribbon: pat.early(offset).restart(pure(1).slow(cycles)). Each loop
@@ -841,14 +1026,9 @@ static SP_NOINLINE haps_t q_rangeseq(qctx_t *q, node_t n, span_t s)
     int e = 0;
     for (uint32_t i = 0; i < outer.n && !q->fail && !e; i++) {
         hap_t o = outer.h[i];
-        sp_time a, sam, len;
+        sp_time a;
         if (!o.has_whole || val_get(o.v, V_NUM, &a)) continue;   /* discreteOnly; not a number: no range */
-        sam = rat_floor(o.whole.b);
-        len = rat_sub(o.whole.e, o.whole.b, &e);
-        if (len.num <= 0) { q_fail(q, "mini: '..' on an event of no length"); break; }
-        /* _focusSpan(whole): outer time t is inner time sam + (t - whole.b) / len */
-        span_t in = {rat_add(sam, rat_div(rat_sub(o.part.b, o.whole.b, &e), len, &e), &e),
-                     rat_add(sam, rat_div(rat_sub(o.part.e, o.whole.b, &e), len, &e), &e)};
+        span_t in = focus_in(&o, &e);
         if (e) break;
         haps_t m = query(q, h->kid[1], in);
         haps_t got = {m.h + m.n, 0};
@@ -870,14 +1050,6 @@ static SP_NOINLINE haps_t q_rangeseq(qctx_t *q, node_t n, span_t s)
                 r.part = (span_t){rat_div(piece.b, k, &e), rat_div(piece.e, k, &e)};
                 r.has_whole = hb.has_whole;   /* bind: the intersection of the two wholes */
                 if (hb.has_whole && !span_sect(r.whole, hb.whole, &r.whole)) continue;
-                span_t *sp[2] = {&r.part, &r.whole};
-                for (int x = 0; x < 2; x++) {   /* back to outer time: whole.b + (t - sam) len */
-                    sp[x]->b = rat_add(o.whole.b, rat_mul(rat_sub(sp[x]->b, sam, &e), len, &e), &e);
-                    sp[x]->e = rat_add(o.whole.b, rat_mul(rat_sub(sp[x]->e, sam, &e), len, &e), &e);
-                }
-                if (e) break;
-                if (r.has_whole && !span_sect(r.whole, o.whole, &r.whole)) continue;   /* squeezeJoin's munge */
-                if (!span_sect(r.part, o.part, &r.part)) continue;
                 int64_t idx = g - floor_div(g, cnt) * cnt;
                 r.v = val_with(q, 0, field, rat_add(a, (sp_time){dir * idx, 1}, &e));
                 hap_t *nh = r.v ? hap_new(q) : 0;
@@ -886,6 +1058,7 @@ static SP_NOINLINE haps_t q_rangeseq(qctx_t *q, node_t n, span_t s)
                 got.n++;
             }
         }
+        focus_out(&got, &o, &e);
         settle(&res, got);
     }
     if (e) q_fail(q, MSG_OVERFLOW);
@@ -901,18 +1074,25 @@ static haps_t query_node(qctx_t *q, node_t n, span_t s)
     switch (h->kind) {
     case N_PURE: return pure_haps(q, node_payload(h), s);
     case N_SLOWCAT: return q_slowcat(q, n, s);
-    case N_FASTCAT: return q_fast(q, (sp_time){h->nkids, 1}, q_slowcat, n, s);
+    case N_PLYCAT: case N_FASTCAT: return q_fast(q, (sp_time){cat_size(q, h), 1}, q_slowcat, n, s);
     case N_STACK:
         for (uint32_t i = 0; i < h->nkids && !q->fail; i++) settle(&acc, query(q, h->kid[i], s));
         return acc;
     case N_FAST: case N_SLOW: case N_EARLY: case N_LATE: return with_arg(q, n, s, q_apply);
-    case N_COMPRESS: return q_compress(q, n, s);
+    case N_COMPRESS: {
+        const sp_time *be = node_payload(h);
+        return cycle_window(q, h->kid[0], s, be[0], be[1], 0);
+    }
+    case N_BITE: return q_bite(q, n, s);
+    case N_ZOOM: return with_args(q, n, s, apply_zoom);
+    case N_ECHO: return with_args(q, n, s, apply_echo);
+    case N_PLY: case N_PRESS: return with_arg(q, n, s, apply_ply);
     case N_REPEAT: return q_repeat(q, n, s);
     case N_POLY: return join_arg(q, n, s, apply_poly);
     case N_EUCLID: return with_args(q, n, s, apply_euclid);
     case N_RIBBON: case N_BEAT: return with_args(q, n, s, apply_window);
     case N_RANGESEQ: return q_rangeseq(q, n, s);
-    case N_REV: case N_PLY: case N_ITER: case N_EVERY: case N_MASK: case N_BIND: case N_BOUND: case N_RENAME:
+    case N_REV: case N_SQUEEZE: case N_ITER: case N_EVERY: case N_MASK: case N_BIND: case N_BOUND: case N_RENAME:
         return query_structure(q, n, s);
     case N_OP: case N_TONAL: return query_tonal(q, n, s);
     case N_SILENCE: case N_PARAM: return acc;

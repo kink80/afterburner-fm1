@@ -1,6 +1,6 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.5.0 reports `AFTERBURNER v0.5.0-s23`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.6.0 reports `AFTERBURNER v0.6.0-s24`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.
@@ -34,6 +34,72 @@ starts at step 2 of each 32-step loop (one eighth of a bar after the
 downbeat) and lasts one sixteenth of a bar. For several hits in one bar
 use `note(36).beat("0,7,10",16)`. Positive positions wrap, so 18 on
 a 16-step grid plays at 2. Use a positive division count.
+
+## Groove, slices and note repeats
+
+Use AFTERBURNER 0.6.0 or later and upload one expression per part.
+The panel FX menu is unchanged.
+
+### Change the groove
+
+| Method | What you hear |
+| --- | --- |
+| `.palindrome()` | Reverse every second cycle. |
+| `.brak()` | Every second cycle plays at double speed, starting a quarter of a bar late. |
+| `.inside(4,rev)` | Reverse each quarter of the bar separately. |
+| `.outside(4,rev)` | Reverse a four-bar phrase. |
+| `.press()` or `.pressBy(.5)` | Start each note halfway through its own duration, keeping its end. |
+| `.swing(4)` or `.swingBy(1/3,4)` | Delay the second eighth of each quarter by one third of an eighth. |
+
+Try `note("60 61 62 63 64 65 66 67").inside(4,rev).swing(4)`.
+For straight eighths alternating with swung eighths use
+`note("60*8").swingBy("<0 .5>",4)`.
+
+### Rearrange the ANGLE loop
+
+```js
+n(irand(10).seg(16)).scale("c:minor").rib(46,1).bite(4,"0 0 2 1")
+```
+
+`.bite(count,indices)` divides the source into equal slices. This plays the
+first quarter twice, then the third and second quarters. Each slice fills
+its index's time slot. `.bite(4,slider(0,0,3,1))` lets you pick a quarter
+and stretch it across the bar. `.zoom(.25,.75)` stretches the middle half.
+
+```js
+note("c3 eb3 g3 bb3").linger("<1 .5 .25 .125>")
+```
+
+`.linger(fraction)` repeats the opening fraction at its original speed.
+Use positive fractions. Zero gives silence and a negative length is an error.
+
+### Transform repeats and add note echoes
+
+```js
+n("0 3 5 7").plyWith(4,x=>x.add(n(2))).scale("c:minor")
+```
+
+Each note becomes four hits. The first plays unchanged and each following
+hit adds two scale degrees. Use `n(2)` when adding to an `n(...)` pattern.
+For a live count try `note(60).plyWith(slider(2,1,8,1),x=>x.add(note(2)))`.
+A literal count can be 1–16 and a live count can be 1–8. Each successive
+transformation adds nesting. The device limits a path to 12 nodes, so a
+long chain can reach the limit even when its count is valid.
+
+```js
+note(36).beat(0,4).clip(.25).echo(3,1/8,.5)
+```
+
+`.echo(count,delay,feedback)` triggers new notes. Here the original hit
+and two repeats are an eighth of a bar apart. Each repeat halves the
+previous gain. The count includes the original and ranges from 1 to 16.
+Each copy sets gain to a power of feedback, starting at 1. Very large
+fractions use fixed-point rounding to keep the powers within range.
+
+Each part can start 16 notes per sixteenth. A three-note chord with
+`.echo(6,0,1)` produces 18 simultaneous starts and exceeds this limit.
+Shorten the repeat count or spread the hits over several sixteenths.
+All six parts still share eight voices.
 
 ## Historical host baseline
 

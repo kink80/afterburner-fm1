@@ -27,6 +27,7 @@ static node_t two(sp_part *p, uint8_t kind, node_t a, node_t b)
 }
 
 node_t n_rev(sp_part *p, node_t pat) { return make(p, N_REV, &pat, 1, 0); }
+node_t n_press(sp_part *p, node_t amount, node_t pat) { return two(p, N_PRESS, amount, pat); }
 node_t n_ply(sp_part *p, node_t factor, node_t pat) { return two(p, N_PLY, factor, pat); }
 node_t n_iter(sp_part *p, node_t times, node_t pat) { return two(p, N_ITER, times, pat); }
 node_t n_mask(sp_part *p, node_t mask, node_t pat) { return two(p, N_MASK, mask, pat); }
@@ -194,10 +195,17 @@ static SP_NOINLINE haps_t q_bind(qctx_t *q, node_t n, span_t s)
     haps_t inner = {outer.h + outer.n, 0};
     for (uint32_t i = 0; i < outer.n && !q->fail; i++) {
         if (nbinds == SP_MAX_NEST) { q_fail(q, MSG_DEPTH); break; }
+        const hap_t *o = &outer.h[i];
+        int squeeze = h->kind == N_SQUEEZE, e = 0;
+        if (squeeze && !o->has_whole) continue;
+        span_t part = squeeze ? focus_in(o, &e) : o->part;
+        if (e) { q_fail(q, MSG_OVERFLOW); break; }
         binds[nbinds].id = id;
-        binds[nbinds++].v = outer.h[i].v;
-        haps_t r = query(q, h->kid[1], outer.h[i].part);
+        binds[nbinds++].v = o->v;
+        haps_t r = query(q, h->kid[1], part);
         nbinds--;
+        if (squeeze) focus_out(&r, o, &e);
+        if (e) q_fail(q, MSG_OVERFLOW);
         settle(&inner, r);
     }
     haps_t r = {outer.h, 0};
@@ -239,55 +247,6 @@ static SP_NOINLINE haps_t q_rev(qctx_t *q, node_t n, span_t s)
     return acc;
 }
 
-/* ply, for one factor f: each hap of pat (with a whole W) squeezes pure(value)._fast(f) into W:
- * outer time t is inner time sam(W.b) + (t - W.b) / |W|; the inner haps' wholes are cut to W
- * and their parts to the outer part (squeezeJoin's munge) */
-static SP_NOINLINE haps_t apply_ply(qctx_t *q, node_t n, const value_t *arg, span_t s)
-{
-    node_hdr *h = node_at(q->p, n);
-    haps_t outer = {scratch_mark(), 0};
-    sp_time f;
-    int e = 0;
-    if (val_fields(arg) != V_NUM || val_get(arg, V_NUM, &f)) { q_fail(q, "ply: argument is not a number"); return outer; }
-    if (f.num == 0) return outer;   /* _fast(0) is silence */
-    settle(&outer, query(q, h->kid[1], s));
-    haps_t res = {outer.h + outer.n, 0};
-    for (uint32_t i = 0; i < outer.n && !q->fail && !e; i++) {
-        hap_t o = outer.h[i];
-        if (!o.has_whole) continue;   /* discreteOnly */
-        sp_time sam = rat_floor(o.whole.b), len = rat_sub(o.whole.e, o.whole.b, &e);
-        if (len.num <= 0) { q_fail(q, "ply: an event of no length"); break; }
-        span_t in = {rat_add(sam, rat_div(rat_sub(o.part.b, o.whole.b, &e), len, &e), &e),
-                     rat_add(sam, rat_div(rat_sub(o.part.e, o.whole.b, &e), len, &e), &e)};
-        cycles_t c;
-        span_t piece;
-        cycles_init(&c, (span_t){rat_mul(in.b, f, &e), rat_mul(in.e, f, &e)});
-        while (!e && cycles_next(q, &c, &piece)) {
-            sp_time g = rat_floor(piece.b);
-            hap_t r;
-            r.whole = (span_t){rat_div(g, f, &e), rat_div(rat_add(g, ONE, &e), f, &e)};
-            r.part = (span_t){rat_div(piece.b, f, &e), rat_div(piece.e, f, &e)};
-            span_t *sp[2] = {&r.whole, &r.part};
-            for (int x = 0; x < 2; x++) {   /* back to outer time */
-                sp[x]->b = rat_add(o.whole.b, rat_mul(rat_sub(sp[x]->b, sam, &e), len, &e), &e);
-                sp[x]->e = rat_add(o.whole.b, rat_mul(rat_sub(sp[x]->e, sam, &e), len, &e), &e);
-            }
-            if (e) break;
-            if (!span_sect(r.whole, o.whole, &r.whole) || !span_sect(r.part, o.part, &r.part)) continue;
-            r.has_whole = 1;
-            r.v = o.v;
-            hap_t *nh = hap_new(q);
-            if (!nh) break;
-            *nh = r;
-            res.n++;
-        }
-    }
-    if (e) q_fail(q, MSG_OVERFLOW);
-    haps_t r = {outer.h, 0};
-    settle(&r, res);
-    return r;
-}
-
 /* iter, for one times t: slowcat of k = trunc(t) patterns (Array.from's length; none when
  * t < 1), pattern i being pat.early(i / t). Cycle c plays i = c mod k, its query moved back
  * by slowcat's offset c - floor(c / k) and on by i / t. */
@@ -307,19 +266,7 @@ static SP_NOINLINE haps_t apply_iter(qctx_t *q, node_t n, const value_t *arg, sp
         int64_t sam = rat_floor(piece.b).num, i = sam % k, fl = sam / k;
         if (i < 0) { i += k; fl--; }
         sp_time shift = rat_sub(rat_div((sp_time){i, 1}, t, &e), (sp_time){sam - fl, 1}, &e);
-        span_t qs = {rat_add(piece.b, shift, &e), rat_add(piece.e, shift, &e)};
-        if (e) break;
-        haps_t r = query(q, h->kid[1], qs);
-        for (uint32_t j = 0; j < r.n && !e; j++) {
-            hap_t *hp = &r.h[j];
-            hp->part.b = rat_sub(hp->part.b, shift, &e);
-            hp->part.e = rat_sub(hp->part.e, shift, &e);
-            if (hp->has_whole) {
-                hp->whole.b = rat_sub(hp->whole.b, shift, &e);
-                hp->whole.e = rat_sub(hp->whole.e, shift, &e);
-            }
-        }
-        settle(&acc, r);
+        if (!e) settle(&acc, q_early(q, shift, h->kid[1], piece));
     }
     if (e) { q_fail(q, MSG_OVERFLOW); acc.n = 0; }
     return acc;
@@ -344,8 +291,13 @@ static SP_NOINLINE haps_t apply_every(qctx_t *q, node_t n, const value_t *arg, s
     cycles_init(&c, s);
     while (cycles_next(q, &c, &piece)) {
         int64_t i = rat_floor(piece.b).num % k;
-        if (i < 0) continue;
-        int f = h->aux == EVERY_LAST ? i == k - 1 : i <= (h->aux > EVERY_EVERY ? h->aux - EVERY_EVERY : 0);
+        /* brak uses slowcat(false,true), which alternates even before cycle zero. */
+        int f;
+        if (h->aux == EVERY_BRAK) f = i != 0;
+        else {
+            if (i < 0) continue;
+            f = h->aux == EVERY_LAST ? i == k - 1 : i <= (h->aux > EVERY_EVERY ? h->aux - EVERY_EVERY : 0);
+        }
         settle(&acc, query(q, h->kid[f ? 2 : 1], piece));
     }
     return acc;
@@ -457,11 +409,10 @@ SP_NOINLINE haps_t query_structure(qctx_t *q, node_t n, span_t s)
     const value_t *v;
     switch (h->kind) {
     case N_REV: return q_rev(q, n, s);
-    case N_PLY: return with_arg(q, n, s, apply_ply);
     case N_ITER: return with_arg(q, n, s, apply_iter);
     case N_EVERY: return with_arg(q, n, s, apply_every);
     case N_MASK: return q_mask(q, n, s);
-    case N_BIND: return q_bind(q, n, s);
+    case N_SQUEEZE: case N_BIND: return q_bind(q, n, s);
     case N_BOUND:
         v = arg_value(q, n);
         if (v) return pure_haps(q, v, s);
