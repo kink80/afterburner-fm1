@@ -84,6 +84,7 @@ static void mx_shift(cp_op *o,int delta)
 }
 static int mx_display(int type,int v)
 {
+    if (type==CP_PITCH) return (v-50)*PITCH_CT;
     if (type==CP_ADD) return v-CP_ZERO;
     return cp_filter(type) ? pfx_value(pfx_hz,v) : type==CP_PAN ? 2*v-100 : v;
 }

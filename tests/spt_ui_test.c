@@ -628,7 +628,7 @@ static int more_effects(void)
                  !cp.more && !cp_count(&cp_get(0)->row[0]));
     for (int type = CP_CRUSH; type < CP_NOPS; type++) {
         press(B_ENV);
-        tap_key(type==CP_ADD ? black(0) : white(type-CP_CRUSH));
+        tap_key(type>=CP_ADD ? black(type-CP_ADD) : white(type-CP_CRUSH));
         cp_row *r = cp_get(0)->row;
         bad += check(cp_op_name[type],!cp.more && cp_count(r)==1 && r->ops[0].type==type);
         int n = sp_query(&spt_part[0],(sp_time){0,1},(sp_time){1,1},ev,8,&err);
@@ -1355,6 +1355,232 @@ static int native_tools(void)
 }
 
 
+static int continuous_pitch(void)
+{
+    int bad=0;
+    int32_t audio[2*CTL];
+    home_with(NULL);stop_transport();
+    turn(EN_ALGO,-6); harmony=(hm_song){0};song.octave=0;
+    track_t *t=&trk[0];
+    t->p[P_VOICE]=V_POLY;
+    t->p[P_ED_PIT]=t->p[P_LD_PIT]=t->p[P_GLIDE]=0;
+    t->p[P_E0]=0;t->p[P_MUTE]=0;
+    press(B_ARP);tap_key(7);
+    press(B_SEQ);turn(EN_SELECT,32);
+    press(B_FX);tap_key(black(1));
+    press(B_ENV);tap_key(white(CP_DETUNE-CP_CRUSH));turn(EN_K2,8);
+    tap_key(black(2));turn(EN_K2,-15);
+    tap_key(white(CP_LPF-1));
+    press(B_PLAY);
+    for (int j=0;j<20;j++) mix_block(audio,CTL);
+    uint16_t ver=spt_sw_ver[0];
+    uint32_t events=ntn;
+    voice_t *v=t->v;
+    for (int i=0;i<NVOICE;i++) if (t->v[i].gate && t->v[i].hit_fx.pattern) v=t->v+i;
+    uint32_t age=v->age;
+    bad+=check("held pattern starts with UNISON, DETUNE and VIBRATO",
+        v->gate && v->hit_fx.pattern && v->hit_fx.detune==23 && v->hit_fx.unison==3 &&
+        v->hit_fx.vibrato==5 && spt_published(0,0)->ev[0].ec==32);
+    tap_key(black(3));pfx_sync();
+    cp_op o=cp_get(0)->row->ops[cp.slot];
+    bad+=check("fourth black key inserts neutral PITCH without cutting the note",
+        o.type==CP_PITCH && !cp_display_amount(&o) && !pfx[0].pitch_ct16 && spt_sw_ver[0]==ver);
+    turn(EN_K2,-60);pfx_sync();
+    bad+=check("static bend reaches -250 cents",pfx[0].pitch_ct16==-250*16 &&
+        cp_display_amount(&cp_get(0)->row->ops[cp.slot])==-250);
+    turn(EN_K2,100);pfx_sync();
+    bad+=check("static bend reaches +250 cents",pfx[0].pitch_ct16==250*16);
+    midi_bend_target[0]=midi_bend_q8[0]=-17;
+    duck_clock=0;
+    uint32_t before=v->ph[2], inc=pitch_inc(v->pitch16+40-2);
+    track_render(t,audio,CTL);
+    bad+=check("fractional negative MIDI bend adds to static PITCH",
+        v->ph[2]-before==CTL*(inc+(inc>>12)*13));
+    midi_bend_target[0]=midi_bend_q8[0]=0;
+    for (int j=0;j<4;j++) { tap_key(black(3));turn(EN_K2,50); }
+    pfx_sync();
+    bad+=check("stacked PITCH is limited to one octave",pfx[0].pitch_ct16==1200*16);
+    for (int j=0;j<4;j++) press(B_EDIT);
+    turn(EN_K2,-50);
+    btn_down(B_LFO);frame();turn(EN_K2,-15);turn(EN_K3,15);turn(EN_K4,31);btn_up(B_LFO);frame();
+    pfx_sync();
+    cp_track *p=cp_get(0);
+    const mx_src *s=mx_get(p,&p->row->ops[cp.slot]);
+    bad+=check("PITCH signed endpoints and 32-bar independent time",
+        s && s->shape==MX_SIN && mx_display(CP_PITCH,s->lo)==-200 &&
+        mx_display(CP_PITCH,s->hi)==200 && mx_ticks(s)==32*3584);
+    int ok=1;
+    for (int j=0;j<4;j++) {
+        pfx_tick=j*8*3584;
+        pfx_motion(&pfx[0],&pfx_active[0]);
+        int ct=j==1 ? 200 : j==3 ? -200 : 0;
+        ok &= pfx[0].pitch_ct16==16*ct;
+        uint32_t phase=v->ph[2];
+        duck_clock=0;
+        track_render(t,audio,CTL);
+        ok &= v->ph[2]-phase==CTL*pitch_inc(v->pitch16+ct*16/100);
+    }
+    bad+=check("sine moves the centre oscillator both ways, retaining the voice and width",
+        ok && v->hit_fx.detune==23 && v->age==age && v->gate);
+    tap_key(black(3));turn(EN_K2,7);pfx_sync();
+    bad+=check("two PITCH effects sum on the held voice",pfx[0].pitch_ct16==35*16);
+    press(B_REC);pfx_sync();
+    bad+=check("bypassing a bend restores centre without clearing the filter",
+        !pfx[0].pitch_ct16 && pfx[0].taps && spt_sw_ver[0]==ver);
+    press(B_REC);pfx_sync();
+    turn(EN_K3,1);pfx_sync();
+    uint32_t cycle=spt_c;
+    spt_c=1;spt_s=0;pfx_sync();
+    bad+=check("period excludes the second bend during bar two",pfx[0].pitch_ct16>0 &&
+        pfx[0].pitch_ct16<45*16);
+    spt_c=cycle;pfx_sync();
+    press(B_EDIT);pfx_sync();
+    bad+=check("deleting PITCH keeps the sustained note and source version",
+        spt_sw_ver[0]==ver && pfx[0].pitch_ct16==0 && ntn==events && spt_nq[0] && v->age==age);
+    btn_down(B_EDIT);frame();turn(EN_K1,1);btn_up(B_EDIT);frame();
+    press(B_HOME);turn(EN_K1,-1);pfx_sync();
+    bad+=check("Home shifts a live pitch range without a retrigger",
+        spt_sw_ver[0]==ver && pfx[0].pitch_ct16==-5*16 && cp_get(0)->pins.key[0]);
+    trk_note_on(t,72,100);
+    voice_t *live=0;
+    for (int i=0;i<NVOICE;i++) if (t->v[i].gate && t->v[i].note==72) live=t->v+i;
+    if (live) {
+        uint32_t ph=live->ph[0];
+        track_render(t,audio,CTL);
+        bad+=check("a simultaneous live key stays in tune",!live->hit_fx.pattern &&
+            live->ph[0]-ph==CTL*pitch_inc(72*16));
+    } else bad+=check("live voice allocated",0);
+    trk_note_off(t,72);
+    stop_transport();mix_block(audio,CTL);
+    bad+=check("stop clears the bend",!pfx[0].pitch_ct16);
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0));spt_clear(0);
+    ok=!load(0,saved);
+    p=cp_get(0);
+    s=mx_get(p,&p->row->ops[4]);
+    bad+=check("signed PITCH and Home assignment survive a source round trip",
+        ok && !p->locked && p->pins.key[0] && s && mx_display(CP_PITCH,s->lo)==-205 &&
+        mx_display(CP_PITCH,s->hi)==195 && mx_ticks(s)==32*3584 && !cp_allowed(CP_PITCH,1));
+    press(B_HOME);home_with(NULL);stop_transport();
+    return bad;
+}
+
+static int oscillator_effects(void)
+{
+    int bad=0,ok=1;
+    home_with(NULL);stop_transport();
+    turn(EN_ALGO,-6);
+    harmony=(hm_song){0};
+    song.octave=0;
+    press(B_ARP);tap_key(7);turn(EN_K2,7);
+    press(B_FX);press(B_ENV);tap_key(white(CP_DETUNE-CP_CRUSH));
+    btn_down(B_LFO);frame();turn(EN_K2,-100);turn(EN_K3,11);btn_up(B_LFO);frame();
+    const int widths[]={25,43,50,43,25,7,0,7};
+    for (int cos=0;cos<2;cos++) {
+        if (cos) press(B_LFO);
+        for (int j=0;j<8;j++) {
+            spt_fill(0,2*j,spt_ep);
+            const spt_slot *s=spt_published(0,2*j);
+            ok &= s->n==1 && s->ev[0].detune==1+widths[(j+2*cos)%8];
+        }
+    }
+    bad+=check("one note x8 samples SIN and COS at each repeat including zero width",ok);
+    press(B_REC);
+    bad+=check("bypass removes the oscillator override",!spt_published(0,0)->ev[0].detune);
+    press(B_REC);
+    tap_key(black(1));tap_key(black(2));
+    btn_down(B_LFO);frame();turn(EN_K2,10);turn(EN_K4,2);btn_up(B_LFO);frame();
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0));
+    spt_clear(0);
+    ok=!load(0,saved) && !cp_get(0)->locked;
+    spt_ev e=spt_published(0,0)->ev[0];
+    hit_fx_t fx=spt_published(0,0)->fx;
+    bad+=check("UNISON and VIBRATO depth and rate reload alongside per-hit width",
+        ok && e.detune==51 && fx.unison==3 && fx.vibrato==30 && fx.rate==7);
+    track_t *t=&trk[0];
+    t->p[P_VOICE]=V_MONO;
+    t->p[P_PRIO]=0;
+    t->p[P_MUTE]=0;
+    t->p[P_E0]=1;t->p[P_E1]=12;t->p[P_E2]=0;
+    spt_note(t,0,&e,fx);
+    voice_t *v=t->v;
+    bad+=check("mono pattern preserves the musical pitch",v->pitch16==e.note*16 && v->hit_fx.detune==51);
+    trk_note_on(t,e.note+4,100);
+    bad+=check("live keys do not inherit pattern oscillators or vibrato",
+        !v->hit_fx.detune && !v->hit_fx.unison && !v->hit_fx.vibrato);
+    trk_note_off(t,e.note+4);
+    bad+=check("mono fallback recovers the held note's effects",v->hit_fx.detune==51 && v->hit_fx.rate==7);
+    int32_t buf[CTL]={0};
+    vmod_t m={.pitch16=60*16,.inc=pitch_inc(60*16),.amp0=32767,.amp1=32767};
+    v->ph[0]=v->ph[1]=v->ph[2]=0;
+    analog_render(t,v,buf,CTL,&m);
+    bad+=check("MIX zero still renders two wings around the root plus a centre",
+        v->ph[0]==CTL*cents_inc(960,-25,0) && v->ph[1]==CTL*cents_inc(960,25,0) &&
+        v->ph[2]==CTL*m.inc && t->p[P_E1]==12 && !t->p[P_E2]);
+    /* Follow the centre oscillator through one held note. Its phase
+     * increment changes with vibrato while the detune width stays latched. */
+    uint32_t step[3];
+    t->p[P_LD_PIT]=t->p[P_ED_PIT]=t->p[P_GLIDE]=0;
+    v->pitch_cur=v->pitch16;
+    for (int j=0;j<3;j++) {
+        duck_clock=(j==0 ? 0 : j==1 ? 1 : 3)*FS/(4*fx.rate);
+        uint32_t start=v->ph[2];
+        track_render(t,buf,CTL);
+        step[j]=v->ph[2]-start;
+    }
+    bad+=check("held VIBRATO crosses the root without retriggering or sweeping width",
+        step[1]>step[0] && step[2]<step[0] && v->hit_fx.detune==51);
+    spt_release(t);
+    t->p[P_VOICE]=V_POLY;
+    trk_note_on_fx(t,60,98,(hit_fx_t){.detune=51,.unison=2});
+    trk_note_on_fx(t,64,98,(hit_fx_t){.detune=25,.unison=1});
+    trk_note_on(t,67,98);
+    int seen=0;
+    for (int j=0;j<NVOICE;j++) {
+        voice_t *voice=&t->v[j];
+        if (!voice->gate) continue;
+        voice->ph[0]=voice->ph[1]=0;
+        analog_render(t,voice,buf,CTL,&m);
+        if (voice->note==60 && voice->ph[0]==CTL*cents_inc(960,-25,0) &&
+            voice->ph[1]==CTL*cents_inc(960,25,0)) seen|=1;
+        if (voice->note==64 && voice->ph[0]==CTL*m.inc && voice->hit_fx.unison==1) seen|=2;
+        if (voice->note==67 && !voice->hit_fx.detune && !voice->hit_fx.unison) seen|=4;
+    }
+    bad+=check("polyphonic stack keeps distinct unison settings and an independent live key",seen==7);
+    trk_note_off(t,60);trk_note_off(t,64);trk_note_off(t,67);
+
+    /* Reuse the same eight onsets for a nested value pattern, a random
+     * per-hit source and an LFO with one full period between triggers. */
+    mx_src *src=pfx_pending[0].bank.src;
+    *src=(mx_src){.shape=MX_PAT,.time=3,.hi=100,.size=5,
+                  .data={MX_SPLIT+1,12,MX_SPLIT+1,40,80}};
+    ok=1;
+    for (int j=0;j<8;j++) {
+        spt_fill(0,2*j,spt_ep);
+        ok &= spt_published(0,2*j)->ev[0].detune==1+(j<4 ? 12 : j<6 ? 40 : 80);
+    }
+    bad+=check("nested DETUNE PAT samples its subdivisions at note onsets",ok);
+    src->shape=MX_NOTE;src->lo=10;src->hi=60;
+    int first=-1,varied=0;
+    for (int j=0;j<8;j++) {
+        spt_fill(0,2*j,spt_ep);
+        int width=spt_published(0,2*j)->ev[0].detune-1;
+        if (!j) first=width;
+        varied |= width!=first;
+        ok &= width>=10 && width<=60;
+    }
+    bad+=check("NOTE draws a width inside the chosen range per trigger",ok && varied);
+    src->shape=MX_SIN;src->time=0;
+    for (int j=0;j<8;j++) {
+        spt_fill(0,2*j,spt_ep);
+        ok &= spt_published(0,2*j)->ev[0].detune==36;
+    }
+    bad+=check("eight hits at SIN x8 sample the same phase",ok);
+    press(B_HOME);home_with(NULL);stop_transport();
+    return bad;
+}
+
 static int native_fx_audio(void)
 {
     int bad=0;
@@ -1380,8 +1606,8 @@ static int native_fx_audio(void)
     int time=0,vel=0,ok=1;
     for (int j=0;j<20;j++) {
         unsigned w=j*16;
-        spt_ev e={0,1,j+1,0,1,55,98,1};
-        spt_feel(0,w,&e,1);
+        spt_ev e={0,1,j+1,0,1,55,98,1,0};
+        spt_feel(0,w,&e,1,&(hit_fx_t){0});
         time+=e.bnum>0;vel+=e.vel!=98;
         ok &= e.vel>=88 && e.vel<=108 && e.bnum<=10*FS/1000 && e.ec==j+1;
     }
@@ -1655,6 +1881,8 @@ int main(void)
     bad += value_patterns();
     bad += direct_controls();
     bad += native_tools();
+    bad += oscillator_effects();
+    bad += continuous_pitch();
     bad += native_fx_audio();
     bad += clear_patterns();
     bad += group_after_playing();

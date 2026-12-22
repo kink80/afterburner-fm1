@@ -303,6 +303,11 @@ static void duck_hit(track_t *t,uint32_t note)
     duck_stamp[i][0]=duck_clock;
 }
 
+/* Same lifetime and indices as the mono keys and pending engine-switch
+ * notes. Only entries below nmono or xp_n are read. */
+static hit_fx_t mono_fx[NTRK][8] __attribute__((section(".pool")));
+static hit_fx_t xp_fx[NTRK][4] __attribute__((section(".pool")));
+
 static void voice_start(track_t *t, voice_t *v, uint32_t note, uint32_t vel, int glide)
 {
     const engine_t *e = ENGINES[t->engine];
@@ -349,14 +354,16 @@ static void voice_start(track_t *t, voice_t *v, uint32_t note, uint32_t vel, int
 
 /* MONO / LEGATO / UNISON: one note on one voice (eight for UNISON, or the
  * engine's voice cap, spread by DETUNE over the same width) */
-static void mono_play(track_t *t, uint32_t note, uint32_t vel, int retrig, int glide)
+static void mono_play(track_t *t, uint32_t key, uint32_t vel, int retrig, int glide)
 {
+    uint32_t note=t->mono_stack[key];
     uint32_t mode = (uint32_t)t->p[P_VOICE], nv = mode == V_UNISON ? trk_nvoice(t) : 1u, i;
     for (i = 0; i < nv; i++) {
         voice_t *v = &t->v[i];
         int32_t k = 2 * (int32_t)i - (int32_t)(nv - 1u);   /* -7 .. 7 */
         if (nv > 1u && nv < NVOICE)
             k = k * (NVOICE - 1) / (int32_t)(nv - 1u);      /* fewer voices: the outer ones as wide */
+        v->hit_fx=mono_fx[t-trk][key];
         v->fine = nv > 1u ? k * t->p[P_DETUNE] * 56 / 889 : 0;   /* up to ~±40 cents */
         if (retrig || !v->active || !v->gate) {
             if ((!v->active || v->stage == 4u) && !voice_room(t, i > 0))
@@ -382,18 +389,14 @@ static void mono_play(track_t *t, uint32_t note, uint32_t vel, int retrig, int g
     t->mono_note = (uint8_t)note;
 }
 
-/* the note the mono stack asks for (PRIO: LAST / LOW / HIGH), 0 = none */
+/* Index of the winning key in a nonempty stack (LAST / LOW / HIGH). */
 static uint32_t mono_pick(const track_t *t)
 {
-    uint32_t i, n;
-    if (!t->nmono)
-        return 0;
-    n = t->mono_stack[t->nmono - 1u];
-    for (i = 0; i < t->nmono; i++) {
-        if (t->p[P_PRIO] == 1 && t->mono_stack[i] < n)
-            n = t->mono_stack[i];
-        if (t->p[P_PRIO] == 2 && t->mono_stack[i] > n)
-            n = t->mono_stack[i];
+    uint32_t n=t->nmono-1u;
+    for (uint32_t i=0;i<t->nmono;i++) {
+        if ((t->p[P_PRIO]==1 && t->mono_stack[i]<t->mono_stack[n]) ||
+            (t->p[P_PRIO]==2 && t->mono_stack[i]>t->mono_stack[n]))
+            n=i;
     }
     return n;
 }
@@ -402,12 +405,14 @@ static void mono_remove(track_t *t, uint32_t note)
 {
     uint32_t j, k = 0;
     for (j = 0; j < t->nmono; j++)
-        if (t->mono_stack[j] != note)
+        if (t->mono_stack[j] != note) {
+            mono_fx[t-trk][k] = mono_fx[t-trk][j];
             t->mono_stack[k++] = t->mono_stack[j];
+        }
     t->nmono = (uint8_t)k;
 }
 
-static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
+static void trk_note_on_fx(track_t *t, uint32_t note, uint32_t vel, hit_fx_t hit_fx)
 {
     uint32_t any = 0, i, mode = trk_vmode(t);
     if (t->p[P_MUTE])
@@ -420,6 +425,7 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
         i = i < t->xp_n ? i : t->xp_n - 1u;             /* (full: the last one is replaced) */
         t->xp_note[i] = (uint8_t)note;
         t->xp_vel[i] = (uint8_t)vel;
+        xp_fx[t-trk][i] = hit_fx;
         return;
     }
     duck_hit(t,note);
@@ -436,6 +442,7 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
         t->nmono = 0;                                   /* no stale mono stack after a mode change */
         t->mono_note = 0;
         v->fine = 0;
+        v->hit_fx=hit_fx;
         voice_start(t, v, note, vel, t->p[P_GLIDE] != 0 && !ENGINES[t->engine]->oneshot);
         return;
     }
@@ -444,15 +451,26 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
         mono_remove(t, note);
         if (t->nmono >= 8u)
             mono_remove(t, t->mono_stack[0]);
+        mono_fx[t-trk][t->nmono] = hit_fx;
         t->mono_stack[t->nmono++] = (uint8_t)note;
         want = mono_pick(t);
-        if (sounding && want == t->mono_note)
-            return;                                     /* LOW / HIGH priority: this key does not win */
+        if (sounding && t->mono_stack[want] == t->mono_note) {
+            if (note==t->mono_note) {
+                uint32_t nv=mode==V_UNISON ? trk_nvoice(t) : 1u;
+                for (i=0;i<nv;i++) t->v[i].hit_fx=hit_fx;
+            }
+            return;
+        }
         if (mode == V_MONO)                             /* MONO: always retrigger, glide when GLIDE is set */
             mono_play(t, want, vel, 1, t->p[P_GLIDE] != 0 || t->slide_glide);
         else                                            /* LEGATO / UNISON: glide only between held notes */
             mono_play(t, want, vel, !sounding, sounding && (t->p[P_GLIDE] != 0 || t->slide_glide));
     }
+}
+
+static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
+{
+    trk_note_on_fx(t,note,vel,(hit_fx_t){0});
 }
 
 static void trk_note_off(track_t *t, uint32_t note)
@@ -461,6 +479,7 @@ static void trk_note_off(track_t *t, uint32_t note)
     for (i = 0; i < t->xp_n; i++)                       /* not sounding yet (engine switch): forget it */
         if (t->xp_note[i] != note) {
             t->xp_note[k] = t->xp_note[i];
+            xp_fx[t-trk][k] = xp_fx[t-trk][i];
             t->xp_vel[k++] = t->xp_vel[i];
         }
     t->xp_n = (uint8_t)k;
@@ -468,9 +487,8 @@ static void trk_note_off(track_t *t, uint32_t note)
     if (mode != V_POLY) {
         uint32_t nv = mode == V_UNISON ? trk_nvoice(t) : 1u;
         if (t->mono_note == note) {
-            uint32_t next = mono_pick(t);
-            if (next) {                                 /* fall back to a held note, legato */
-                mono_play(t, next, t->v[0].vel, 0, t->p[P_GLIDE] != 0);
+            if (t->nmono) {                                 /* fall back to a held note, legato */
+                mono_play(t, mono_pick(t), t->v[0].vel, 0, t->p[P_GLIDE] != 0);
             } else {
                 for (i = 0; i < nv; i++)
                     if (t->v[i].gate) {
@@ -537,7 +555,7 @@ static void engine_block(track_t *t)
             uint32_t n = t->xp_n;
             t->xp_n = 0;
             for (i = 0; i < n; i++)
-                trk_note_on(t, t->xp_note[i], t->xp_vel[i]);
+                trk_note_on_fx(t, t->xp_note[i], t->xp_vel[i], xp_fx[t-trk][i]);
         }
     }
     eng_mem_claim(t);                                   /* (an engine set directly: power-on, a test) */
@@ -695,7 +713,7 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         midi_bend_q8[ti] += d > 0 ? (d < 4 ? d : (d + 3) / 4) : (d > -4 ? d : (d - 3) / 4);
     }
     bend = midi_bend_q8[ti];
-    bend16 = bend >= 0 ? bend / 16 : -((-bend + 15) / 16);
+    bend16 = bend >> 4;                                 /* arithmetic shift rounds down, including negative bends */
     bend_fine = (bend - bend16 * 16) * 2367 / 2560;
     uint32_t nr = 0, fade = t->xf_on && t->xf;
     int16_t pe_new[8];
@@ -718,6 +736,9 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     esync_coef(t);                                      /* this block's envelope steps for env_tick (ENV SYNC) */
     if (e->block)                                       /* the engine's per-part work (WHEEL: bars, rotor) */
         e->block(t);
+    /* All sequenced voices on this part share one PITCH offset per block. */
+    int ct16_part = pfx[ti].pitch_ct16;
+    int pattern_pitch = ct16_part / 100, pattern_fine = (ct16_part % 100) * 2367 / 16000;
     for (i = 0; i < NVOICE; i++) {
         voice_t *v = &t->v[i];
         vmod_t m;
@@ -757,17 +778,26 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         if (!env && !m.amp0 && v->stage == 2 && !e->sampled)
             continue;                                   /* held at a silent sustain (SUS 0): nothing to render */
         pitch = v->pitch_cur + tune + bend16 + ((lfo * p[P_LD_PIT] * 3) >> 15) + ((m.envq15 * p[P_ED_PIT] * 3) >> 15);
+        pitch += pattern_pitch * v->hit_fx.pattern;
+        m.fine = v->fine + tune_fine + bend_fine + pattern_fine * v->hit_fx.pattern;
+        /* Free-running sine, sampled at the audio control rate. Keep the
+         * fractional pitch so even shallow vibrato moves between steps. */
+        if (v->hit_fx.vibrato) {
+            uint32_t phase=duck_clock*(uint32_t)(4294967296ULL/FS)*v->hit_fx.rate;
+            int ct16=(sine_i(phase)*v->hit_fx.vibrato)>>11;
+            pitch+=ct16/100;
+            m.fine+=(ct16%100)*2367/16000;
+        }
         m.pitch16 = clamp(pitch, 0, 2047);
         m.inc = pitch_inc(m.pitch16);
-        m.fine = v->fine + tune_fine + bend_fine;
-        if (v->fine + tune_fine + bend_fine)             /* residual below 1/16 semitone */
-            m.inc += (uint32_t)((int32_t)(m.inc >> 12) * (v->fine + tune_fine + bend_fine));
+        if (m.fine)                                    /* residual below 1/16 semitone */
+            m.inc += (uint32_t)((int32_t)(m.inc >> 12) * m.fine);
         m.cutoff = ((lfo * p[P_LD_FLT]) >> 7) + ((m.envq15 * p[P_ED_FLT]) >> 7);
         if (v->vel > 110)                               /* accent opens the filter with the env */
             m.cutoff += (m.envq15 * 24) >> 7;
         m.shape = (64 << 8) + ((lfo * p[P_LD_SHP]) >> 7) + ((m.envq15 * p[P_ED_SHP]) >> 7);
         if (MOD(t).on)                                  /* the modulation matrix (mod.c) */
-            mod_voice(t, v, &m, v->fine + tune_fine + bend_fine);
+            mod_voice(t, v, &m, m.fine);
         int32_t *dst = T_SPREAD(t) > v->side ? SPREAD_BUF(t) : out;
         if (pfx[ti].taps) pfx_render(t, v, dst, n, &m);
         else e->render(t, v, dst, n, &m);

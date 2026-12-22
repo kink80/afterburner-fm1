@@ -18,7 +18,7 @@
 #define FELUCCA_INFO_NAME "AFTERBURNER"
 #endif
 #ifdef STRUDEL_DEVICE
-#define SPT_REVISION "-s21"
+#define SPT_REVISION "-s22"
 #else
 #define SPT_REVISION "-s1"
 #endif

@@ -4,11 +4,13 @@
 _Static_assert(CP_OPS <= 32, "one active bit per effect");
 enum { CP_OFF, CP_REV, CP_PLY, CP_FAST, CP_SLOW, CP_EARLY, CP_LATE, CP_DROP, CP_ITER,
        CP_LPF, CP_HPF, CP_UP, CP_DOWN, CP_REPEAT, CP_ECHO, CP_ROOM, CP_FREEZE,
-       CP_CRUSH, CP_DRIVE, CP_TREM, CP_GAIN, CP_GATE, CP_GHOST, CP_STUTTER, CP_HARM, CP_PAN, CP_VOL, CP_DETUNE, CP_ACID, CP_ACCENT, CP_DUCK, CP_STRUM, CP_HUMAN, CP_ADD, CP_NOPS };
+       CP_CRUSH, CP_DRIVE, CP_TREM, CP_GAIN, CP_GATE, CP_GHOST, CP_STUTTER, CP_HARM, CP_PAN, CP_VOL, CP_DETUNE, CP_ACID, CP_ACCENT, CP_DUCK, CP_STRUM, CP_HUMAN, CP_ADD, CP_UNISON, CP_VIB, CP_PITCH, CP_NOPS };
 /* Legacy codes below 8192 retain the s18 bit layout. */
 #define CP_EXT 8192
 /* Signed ADD offsets use the same unsigned storage as other FX. */
 #define CP_ZERO 48
+/* PITCH shares the 0..100 motion grid. Keep Q4 precision in the renderer. */
+#define PITCH_CT 5
 typedef struct { uint8_t type, amount, every, length, bypass:1, sweep:7, source, release; } cp_op;
 _Static_assert(sizeof(cp_op) == 7, "compact pattern row");
 /* Seven intervals between each pair of original cutoff settings.
@@ -16,14 +18,14 @@ _Static_assert(sizeof(cp_op) == 7, "compact pattern row");
 #define PFX_STEPS 7
 #define PFX_CUTOFF (15*PFX_STEPS+1)
 static int cp_filter(int type) { return type == CP_LPF || type == CP_HPF; }
-static int cp_motion(int type) { return cp_filter(type) || type==CP_PAN || type==CP_VOL || type==CP_DETUNE || type==CP_ACID || type==CP_ACCENT; }
+static int cp_motion(int type) { return cp_filter(type) || type==CP_PAN || type==CP_VOL || type==CP_PITCH || type==CP_DETUNE || type==CP_ACID || type==CP_ACCENT; }
 static int cp_stored_amount(cp_op o)
 {
     if (!cp_filter(o.type)) return o.amount;
     return (o.amount-1)%PFX_STEPS ? o.amount+16 : 1+(o.amount-1)/PFX_STEPS;
 }
-static const uint8_t cp_min[] = {0,0,2,2,2,1,1,1,2,1,1,1,1,2,1,1,1,4,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,0};
-static const uint8_t cp_max[] = {0,0,8,4,4,15,15,9,16,PFX_CUTOFF,PFX_CUTOFF,3,3,32,10,10,10,8,5,4,10,20,15,9,12,100,100,100,100,100,100,50,30,2*CP_ZERO};
+static const uint8_t cp_min[] = {0,0,2,2,2,1,1,1,2,1,1,1,1,2,1,1,1,4,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,0,1,0,0};
+static const uint8_t cp_max[] = {0,0,8,4,4,15,15,9,16,PFX_CUTOFF,PFX_CUTOFF,3,3,32,10,10,10,8,5,4,10,20,15,9,12,100,100,100,100,100,100,50,30,2*CP_ZERO,3,100,100};
 static int cp_take(const char **src, const char *s)
 {
     const char *p = *src;
@@ -129,6 +131,7 @@ static int cp_read_ops(const char **src, cp_op *ops, mx_bank *bank)
             !cp_read_num(src, cp_min[o->type], cp_max[o->type] + (cp_filter(o->type) ? 16 : 0), &o->amount) ||
             !cp_read_num(src, 1, 16, &o->every) ||
             (ext && !cp_read_num(src, 1, o->every, &o->length))) return 0;
+        if (o->type==CP_VIB && (!cp_take(src," v=") || !cp_read_num(src,0,7,&o->release))) return 0;
         if (o->type==CP_DUCK && (!cp_take(src," d=") ||
             !cp_read_num(src,0,NTRK*(NLANE+1)-1,&o->source) || !cp_read_num(src,0,7,&o->release))) return 0;
         if (o->sweep==MX_FIRST) {
@@ -142,7 +145,7 @@ static int cp_read_ops(const char **src, cp_op *ops, mx_bank *bank)
 }
 /* A row of audio taps. The foreground writes a staging plan, and the audio
  * interrupt takes it only when the corresponding code starts playing. */
-/* Seven bits for amount, six for type and three for duck recovery.
+/* Seven bits for amount, six for type and three for duck recovery or vibrato rate.
  * DUCK stores a trigger instead of motion. */
 typedef struct { uint16_t code; uint8_t phase, motion; } pfx_tap;
 _Static_assert(CP_NOPS<=64 && PFX_CUTOFF<128,"tap packing");
@@ -167,7 +170,8 @@ typedef struct {
     uint8_t freeze, sends, playing, taps, lane[NVOICE];
     int32_t low[NVOICE][CP_OPS], send[2][CTL];
     int8_t pan;
-    uint8_t pans;
+    uint8_t moving;
+    int16_t pitch_ct16;           /* signed 1/16 cents, pattern voices only */
 
 } pfx_state;
 static pfx_state pfx[NTRK];
@@ -238,7 +242,7 @@ static int mx_pattern(const uint8_t *d,int base,unsigned loop,unsigned pos,unsig
 static int mx_value(const mx_src *s,int base,unsigned tick)
 {
     unsigned span=mx_ticks(s),pos=tick%span,loop=tick/span;
-    if (s->shape==MX_NOTE) return base; /* chosen on each voice */
+    if (s->shape==MX_NOTE) return base; /* chosen at each onset */
     if (s->shape==MX_PAT) return mx_pattern(s->data,base,loop,pos,span);
     int x=pos*4096/span, v;
     switch (s->shape) {
@@ -306,8 +310,6 @@ static __attribute__((noinline)) void pfx_voice(uint32_t t, uint32_t vi, uint32_
                 b[i] = type == CP_LPF ? z : x-z;
             }
             s->low[vi][j] = z;
-        } else if (type==CP_DETUNE) {
-            continue;  /* applied to the oscillators before rendering */
         } else if (type==CP_ACCENT) {
             /* The velocity boost was applied at scheduling. */
             continue;
@@ -411,19 +413,7 @@ static __attribute__((noinline)) void pfx_render(track_t *t, voice_t *v, int32_t
         acid_env[ti][vi].boost=clamp(boost,0,800);
     } else acid_env[ti][vi].decay=(acid_env[ti][vi].decay*32297)>>15; /* ~150 ms to 5% */
     m->cutoff+=(acid_env[ti][vi].boost*acid_env[ti][vi].decay)>>12;
-    int base=t->p[P_E1];
-    if (e==&ENG_ANALOG && t->p[P_E0]!=AW_SYNC) {
-        const pfx_plan *p=&pfx_active[ti];
-        for (int j=0;j<p->n[lane];j++) {
-            pfx_tap o=p->op[lane][j];
-            if (pfx_type(o)!=CP_DETUNE || !(pfx[ti].mask[lane]&(1u<<j))) continue;
-            const mx_src *src=o.motion>=MX_FIRST ? &p->bank.src[o.motion-MX_FIRST] : 0;
-            t->p[P_E1]=src && src->shape==MX_NOTE ?
-                src->lo+(((v->mrnd+32768)*(src->hi-src->lo+1))>>16) : pfx_level(p,o)/16;
-        }
-    }
     int32_t tmp[CTL] = {0};
     e->render(t,v,tmp,n,m);
-    t->p[P_E1]=base;
     pfx_voice(ti, v-t->v, lane, tmp, dst, n);
 }

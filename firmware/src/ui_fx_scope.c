@@ -114,10 +114,10 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     static const char *const detail[] = {"ADD","REVERSE","PLY","FAST","SLOW","EARLY","LATE",
         "DROP","ITERATE","LOW PASS","HIGH PASS","OCTAVE +","OCTAVE -","REPEAT","ECHO","REVERB","FREEZE",
         "BIT CRUSH","DRIVE","TREMOLO","GAIN","GATE","GHOST","STUTTER","HARMONY","PAN","VOLUME",
-        "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD"};
+        "DETUNE","ACID ENV","ACCENT","DUCK","STRUM","HUMANIZE","ADD","UNISON","VIBRATO","PITCH"};
     static const char *const param[] = {"","AMT","HITS","RATE","RATE","SHIFT","SHIFT",
         "DROP","STEPS","BASE","BASE","OCT","OCT","GRID","SEND","SEND","MIX",
-        "BITS","DRIVE","RATE","GAIN","LENGTH","SHIFT","CHANCE","SEMI","PAN","LEVEL","CENTS","DEPTH","BOOST","DEPTH","GAP","JITTER","BASE"};
+        "BITS","DRIVE","RATE","GAIN","LENGTH","SHIFT","CHANCE","SEMI","PAN","LEVEL","CENTS","DEPTH","BOOST","DEPTH","GAP","JITTER","BASE","OSC","DEPTH","CENTS"};
     int n = cp_count(r), t = song.sel;
     const cp_op *o = &r->ops[cp.slot];
     int type=o->type,hz=cp_filter(type),pct=cp_percent(type);
@@ -157,7 +157,9 @@ static void cp_scope(const cp_track *p, const cp_row *r)
         cv_text(101,81,&AF_S,shape,o->sweep ? theme : T_MID);
     }
     if (type==CP_DUCK) cv_text(74,81,&AF_S,"HOLD LFO  SOURCE",T_THEME);
-    if (type==CP_DETUNE && (TSEL->engine!=0 || TSEL->p[P_E0]==AW_SYNC))
+    if (type==CP_VIB) cv_text(74,81,&AF_S,"LFO + K4  RATE",T_THEME);
+    if ((type==CP_DETUNE || type==CP_UNISON) &&
+        (TSEL->engine!=0 || TSEL->p[P_E0]==AW_SYNC || TSEL->p[P_E0]==AW_SUB))
         state="USE SAW";
     cv_rect(8,86,6,6,state ? T_MID : accent);
     cv_text(20,81,&AF_S,state ? state : "LIVE",state ? T_MID : accent);
@@ -165,16 +167,13 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     if (!wave_hold && hot<0 && o->sweep && !state && type!=CP_ADD) {
         int offset=mx_amount(&p->motion,o->sweep,o->amount*16,pfx_tick)-o->amount*16;
         if (hz) val=pfx_modulated(pfx_hz,o->amount,offset);
-        else {
-            val=clamp(o->amount*16+offset,0,1600)/16;
-            if (type==CP_PAN) val=2*val-100;
-        }
+        else val=mx_display(type,clamp(o->amount*16+offset,0,1600)/16);
     }
     const char *unit = hot >= 2 && !wave_hold ? "bars" : hz ? "Hz" : pct ? "%" :
                        type == CP_EARLY || type == CP_LATE || type == CP_GHOST ? "/16" :
-                       type==CP_DETUNE ? "ct" : type==CP_ADD ? (hm_mode(t)>=HM_SCALE ? "deg" : "st") : type>=CP_STRUM ? "ms" : type == CP_CRUSH ? "bits" : type == CP_TREM ? "/bar" : type == CP_HARM ? "st" : "";
+                       type==CP_DETUNE || type==CP_VIB || type==CP_PITCH ? "ct" : type==CP_ADD ? (hm_mode(t)>=HM_SCALE ? "deg" : "st") : type==CP_STRUM || type==CP_HUMAN ? "ms" : type == CP_CRUSH ? "bits" : type == CP_TREM ? "/bar" : type == CP_HARM ? "st" : "";
     fmt_int(b,val);
-    if ((hot == 0 && !wave_hold) || (!val && !cp_motion(type) && type!=CP_ADD)) cv_text_r(232,67,&AF_M,cp_op_name[type],accent,T_BG);
+    if ((hot == 0 && !wave_hold) || (!val && !cp_motion(type) && type!=CP_ADD && type!=CP_VIB)) cv_text_r(232,67,&AF_M,cp_op_name[type],accent,T_BG);
     else {
         cv_text_r(hz && (wave_hold || hot < 2) ? 211 : *unit ? 198 : 232,60,&AF_L,b,accent,T_BG);
         cv_text_r(232,72,&AF_S,unit,T_MID,T_BG);
@@ -184,7 +183,10 @@ static void cp_scope(const cp_track *p, const cp_row *r)
     cp_scope_graph(p,r,o,phase/16,!state,o->bypass ? T_DIM : theme,accent);
     cv_blit(0,100);
     cv_begin(240,50,T_BG);
-    if (wave_hold && type==CP_DUCK) {
+    if (wave_hold && type==CP_VIB) {
+        cp_knob(1,"DEPTH",0,o->amount);
+        cp_knob(3,"HZ",0,o->release+1);
+    } else if (wave_hold && type==CP_DUCK) {
         int from=o->source/(NLANE+1), key=o->source%(NLANE+1);
         cp_knob(0,"TRACK",0,from+1);
         cp_knob(1,"KEY",key ? drum_lane_name(&trk[from],key-1) : "ALL",0);
@@ -198,7 +200,7 @@ static void cp_scope(const cp_track *p, const cp_row *r)
         cp_knob(3,"TIME",mod->shape==MX_NOTE ? "HIT" : mx_time(b,mod->time),0);
     } else for (int k = 0; k < 4; k++) {
         cp_knob(k,labels[k],k == 0 ? cp_op_name[type] : k == 2 && o->every == 1 ? "ALL" :
-                !values[k] && !cp_motion(type) && type!=CP_ADD ? "-" : 0,values[k]);
+                !values[k] && !cp_motion(type) && type!=CP_ADD && type!=CP_VIB ? "-" : 0,values[k]);
     }
     cv_blit(0,190);
 }

@@ -104,12 +104,27 @@ static void cp_copy_row(cp_edit *edit, const cp_track *p,int lane)
 static int cp_audio_only(const cp_row *prev, const cp_cell *cells,int slot)
 {
     cp_op *o = &cp_work.row.ops[slot];
-    if ((cp.page && cp.page != CP_CHAIN) || (*cp_fn[o->type] || !o->type || o->type==CP_FREEZE || o->type==CP_ACCENT || o->type>=CP_STRUM)) return 0;
+    if (cp.page && cp.page!=CP_CHAIN) return 0;
+    if (memcmp(prev,&cp_work.row,__builtin_offsetof(cp_row,ops)) ||
+        memcmp(cells,cp_work.cells,prev->len*sizeof *cells)) return 0;
+    /* Compare the two stacks without PITCH so inserting, removing and
+     * bypassing a bend can all preserve an already sounding drone. */
+    int n=cp_count(prev), m=cp_count(&cp_work.row);
+    if (o->type==CP_PITCH || prev->ops[slot].type==CP_PITCH || n!=m) {
+        int a=0,b=0;
+        for (;;) {
+            while (a<n && prev->ops[a].type==CP_PITCH) a++;
+            while (b<m && cp_work.row.ops[b].type==CP_PITCH) b++;
+            if (a==n || b==m) return a==n && b==m;
+            if (memcmp(&prev->ops[a++],&cp_work.row.ops[b++],sizeof *o)) return 0;
+        }
+    }
+    if (*cp_fn[o->type] || !o->type || o->type==CP_FREEZE || o->type==CP_ACCENT ||
+        o->type==CP_DETUNE || o->type>=CP_STRUM) return 0;
     cp_op saved=*o;
     o->sweep=prev->ops[slot].sweep;
-    o->amount = prev->ops[slot].amount;
-    int same = !memcmp(prev,&cp_work.row,sizeof *prev) &&
-               !memcmp(cells,cp_work.cells,prev->len*sizeof *cells);
+    o->amount=prev->ops[slot].amount;
+    int same=!memcmp(prev,&cp_work.row,sizeof *prev);
     *o=saved;
     return same;
 }
@@ -342,7 +357,7 @@ static int gen_print(cp_row *r)
 #define CP_VISIBLE 7
 static int cp_allowed(int type, int drum)
 {
-    return !drum || (type != CP_UP && type != CP_DOWN && type != CP_FREEZE && type != CP_HARM && type!=CP_STRUM && type!=CP_DETUNE && type!=CP_ADD);
+    return !drum || (type != CP_UP && type != CP_DOWN && type != CP_FREEZE && type != CP_HARM && type!=CP_STRUM && type!=CP_DETUNE && type<CP_ADD);
 }
 /* Move pins with their effect, even when two slots have the same type.
  * A negative destination removes the slot and slides later slots left. */
@@ -363,6 +378,7 @@ static void cp_new_op(cp_op *o,int type)
     o->type=type;
     o->amount=cp_default[type];
     o->sweep=o->source=o->release=0;
+    if (type==CP_VIB) o->release=4; /* 5 Hz */
     if (type==CP_DUCK) {
         o->release=4;
         for (int i=0;i<NTRK;i++) if (i!=song.sel && drum_track(&trk[i])) {
@@ -376,8 +392,8 @@ static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle
     int n = cp_count(r);
     cp_change(&cp.slot, sel, 0, n && (cp.overview || n == CP_OPS) ? n-1 : n);
     for (int j = 0; j < 27; j++) {
-        if (!(keys & (1u << j)) || (key_black(j) && (drum || key_place(j)))) continue;
-        int type = key_black(j) ? CP_ADD : key_place(j) + (cp.more ? CP_CRUSH : 1);
+        if (!(keys & (1u << j)) || (key_black(j) && (drum || key_place(j)>=CP_NOPS-CP_ADD))) continue;
+        int type = key_black(j) ? CP_ADD+key_place(j) : key_place(j) + (cp.more ? CP_CRUSH : 1);
         if (type >= CP_NOPS) continue;
         if (!cp_allowed(type, drum)) { cp_notice("MELODIC PATTERNS ONLY"); continue; }
         if (n == CP_OPS) { cp_notice("32 FX - CHAIN FULL"); break; }
@@ -818,7 +834,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     int wave_tap=0;
-    if (cp.page!=CP_CHAIN || cp.more || (!cp_motion(r->ops[cp.slot].type) && r->ops[cp.slot].type!=CP_DUCK)) wave_hold=0;
+    if (cp.page!=CP_CHAIN || cp.more || (!cp_motion(r->ops[cp.slot].type) && r->ops[cp.slot].type!=CP_DUCK && r->ops[cp.slot].type!=CP_VIB)) wave_hold=0;
     else if (CP_PRESS(B_LFO)) wave_hold=1;
     if (wave_hold && !(fm1_in.buttons & (1u<<panel.btn[B_LFO]))) {
         cp.touch=0;
@@ -925,7 +941,10 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
                 mx_accent(o,notes);
             } else if (k[0] || k[1] || k[2] || k[3]) {
                 wave_hold=2;
-                if (o->type==CP_DUCK) {
+                if (o->type==CP_VIB) {
+                    cp_change(&o->amount,k[1],0,100);
+                    cp_change(&o->release,k[3],0,7);
+                } else if (o->type==CP_DUCK) {
                     int from=clamp(o->source/(NLANE+1)+k[0],0,NTRK-1);
                     int key=drum_track(&trk[from]) ? clamp(o->source%(NLANE+1)+k[1],0,NLANE) : 0;
                     o->source=from*(NLANE+1)+key;
@@ -1026,7 +1045,7 @@ static uint32_t cp_leds(uint32_t *mid)
     for (j = 0; j < 27; j++) {
         uint32_t i = key_place(j);
         if (key_black(j)) {
-            if (cp.page==CP_CHAIN && !p->drum && !i && r->ops[cp.slot].type==CP_ADD) mask |= 1u<<j;
+            if (cp.page==CP_CHAIN && !p->drum && i<CP_NOPS-CP_ADD && r->ops[cp.slot].type==CP_ADD+i) mask |= 1u<<j;
             if (p->drum && !p->locked && i < NLANE) {
                 if (i == cp.lane || (drums & (1u << i))) mask |= 1u << j;
                 else if (p->row[i].len && !cp_muted(song.sel, i)) *mid |= 1u << j;
@@ -1515,9 +1534,10 @@ static void cp_browser(const cp_track *p, const cp_row *r)
     }
     const char *a = list ? p->drum ? "BLACK 1-8  DRUM    ARP  HITS" : "ARP  NOTES    SEQ  RHYTHM" :
                     cp.overview ? "SELECT  FX    OCT-/+  ROW" :
-                    r->len ? "TAP A WHITE KEY TO ADD" : "ARP  ENTER NOTES FIRST";
+                    !r->len ? "ARP  ENTER NOTES FIRST" : p->drum ? "TAP A WHITE KEY TO ADD" :
+                    "B1 ADD  B2 UNI  B3 VIB  B4 PITCH";
     const char *z = list ? p->drum && !p->locked ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
-                    cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "B1  ADD    ENV  MORE FX";
+                    cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "WHITE  ADD    ENV  MORE FX";
     cv_text_in(0,6,240,&AF_S,a,T_TEXT,T_BG);
     cv_text_in(0,26,240,&AF_S,z,T_MID,T_BG);
     cv_blit(0,192);

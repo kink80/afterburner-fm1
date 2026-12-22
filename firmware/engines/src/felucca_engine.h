@@ -64,10 +64,18 @@ typedef struct {
 } param_desc_t;
 
 /* ------------------------------------------------- voices, engines --- */
+/* Per-onset pattern overrides. Zeroed for live keys and unmodified events. */
+typedef struct {
+    uint8_t detune;              /* total width in cents + 1 (zero means inherit) */
+    uint8_t unison:2, rate:4, pattern:1; /* oscillator count, vibrato Hz, sequenced voice */
+    uint8_t vibrato;             /* depth in cents */
+} hit_fx_t;
+
 typedef struct {
     uint8_t note, vel, gate, active;
     uint8_t stage;               /* env: 0 off, 1 attack, 2 decay/sustain, 3 release */
     uint8_t side;                /* SPREAD (fx.c mix_spread): 0 left of PAN, 1 right; set as the voice starts */
+    int16_t mrnd;
     int32_t env;                 /* Q24 */
     int32_t env_out;             /* last control-rate amplitude, Q15 */
     int32_t pitch16, pitch_cur;  /* 1/16 semitone, with glide */
@@ -77,7 +85,7 @@ typedef struct {
     int32_t s[8];                /* engine state (filters, envs) */
     uint32_t age;
     uint8_t mvel;                /* mod.c: the note-on velocity (before UNISON scaling) and RAND of the note */
-    int16_t mrnd;
+    hit_fx_t hit_fx;             /* reuse three padding bytes per voice */
 } voice_t;
 
 typedef struct {                 /* per-voice control-rate modulation, computed in voice.c */
