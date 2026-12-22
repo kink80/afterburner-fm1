@@ -85,6 +85,8 @@ enum {
     N_POLY,       /* kids: steps pattern, pattern; payload: sp_time weight. Mini-notation's "{ }":
                    * pat.fast(steps.fmap(x => x / weight)), always joined (never register's shortcut) */
     N_EUCLID,     /* kids: pulses, steps[, rotation], pattern. euclid / euclidRot: pat.struct(bjorklund) */
+    N_RIBBON,     /* kids: offset, cycles, pattern. Restart the shifted pattern every cycles */
+    N_BEAT,       /* kids: position, divisions, pattern. One division per source value */
     N_RANGESEQ,   /* kids: from, to. Mini-notation's "a .. b": from.squeezeBind(a => to.bind(b =>
                    * fastcat(a, a +- 1, ... b))); aux: the V_ field it makes */
     /* structure.c */
@@ -206,6 +208,7 @@ node_t n_compress(sp_part *p, sp_time b, sp_time e, node_t pat);
 node_t n_repeat(sp_part *p, sp_time n, node_t pat);
 node_t n_poly(sp_part *p, node_t steps, sp_time weight, node_t pat);
 node_t n_euclid(sp_part *p, node_t pulses, node_t steps, node_t rotation, node_t pat);   /* rotation 0: euclid */
+node_t n_pair_args(sp_part *p, uint8_t kind, node_t a, node_t b, node_t pat);
 node_t n_rangeseq(sp_part *p, node_t from, node_t to);
 
 /* ---- structure.c ---- */
@@ -241,6 +244,10 @@ int    cycles_next(qctx_t *q, cycles_t *c, span_t *piece);
 typedef haps_t (*apply_t)(qctx_t *q, node_t n, const value_t *arg, span_t s);
 haps_t with_arg(qctx_t *q, node_t n, span_t s, apply_t f);
 haps_t join_arg(qctx_t *q, node_t n, span_t s, apply_t f);   /* the same, never the shortcut */
+/* Two or three registered arguments followed by the pattern. */
+typedef haps_t (*applyn_t)(qctx_t *q, node_t n, const value_t *const *args, span_t s);
+haps_t with_args(qctx_t *q, node_t n, span_t s, applyn_t f);
+haps_t apply_structure(qctx_t *q, node_t pat, haps_t st);
 #define MSG_SCRATCH  "out of memory: too many events for the scratch pool"
 #define MSG_OVERFLOW "overflow: a time or value does not fit in 64 bits"
 

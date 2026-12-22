@@ -1,11 +1,39 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.4.0 reports `AFTERBURNER v0.4.0-s22`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.5.0 reports `AFTERBURNER v0.5.0-s23`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.
 
 See the [hardware guide](DEVICE.md) for panel controls, limits, storage and installation.
+
+## Ribbon loops and beats in uploaded code
+
+Use AFTERBURNER 0.5.0 or later and upload one expression per track.
+One cycle is one bar, and positions start at zero.
+
+```js
+n(irand(10).sub(7).seg(16)).scale("c:minor").rib(46,1)
+```
+
+`.rib(offset,cycles)` and `.ribbon(offset,cycles)` repeat a section of the
+live pattern. The example plays source cycle 46 every bar. For a live
+selector, change the ending to `.rib(slider(46,0,99,1),1)`. Turn the first
+Home knob to pick a different source cycle from the next sixteenth onward.
+Offsets and lengths can be fractional. A note spanning a loop boundary
+is cut at that boundary, and a note already sounding at the source offset
+starts at the beginning of each pass. A zero length gives silence.
+
+```js
+note(36).beat(2,32).slow(2)
+```
+
+`.beat(position,divisions)` gives the source value at that position one
+division of the cycle. Here 32 divisions span two bars, so MIDI note 36
+starts at step 2 of each 32-step loop (one eighth of a bar after the
+downbeat) and lasts one sixteenth of a bar. For several hits in one bar
+use `note(36).beat("0,7,10",16)`. Positive positions wrap, so 18 on
+a 16-step grid plays at 2. Use a positive division count.
 
 ## Historical host baseline
 

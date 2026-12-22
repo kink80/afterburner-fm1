@@ -25,16 +25,21 @@ function chain(name, fns,    n, i, t, s, out) {
 }
 END {
     print "query nesting (sp_query), bytes per level of query(), one per pattern node on the path:"
-    q = chain("euclid, three patterned arguments", "pattern.c:query pattern.c:q_euclid pattern.c:join_level pattern.c:join_level pattern.c:join_level pattern.c:apply_euclid")
+    args = "pattern.c:with_args pattern.c:join_level pattern.c:join_level "
+    q = chain("euclid, three patterned arguments", "pattern.c:query " args "pattern.c:join_level pattern.c:apply_euclid signal.c:apply_structure")
+    rib = chain("ribbon, patterned arguments", "pattern.c:query " args "pattern.c:apply_window pattern.c:q_early")
+    chain("beat, patterned arguments", "pattern.c:query " args "pattern.c:apply_window")
+    if (rib > q) q = rib
     chain("ply, patterned argument", "pattern.c:query structure.c:query_structure pattern.c:with_arg pattern.c:join_arg structure.c:apply_ply")
     chain("iter, patterned argument", "pattern.c:query structure.c:query_structure pattern.c:with_arg pattern.c:join_arg structure.c:apply_iter")
     chain("every, patterned argument", "pattern.c:query structure.c:query_structure pattern.c:with_arg pattern.c:join_arg structure.c:apply_every")
     chain("degradeBy, patterned argument", "pattern.c:query signal.c:query_signal pattern.c:with_arg pattern.c:join_arg signal.c:apply_degrade")
     chain("scale/transpose, patterned argument", "pattern.c:query tonal.c:query_tonal pattern.c:with_arg pattern.c:join_arg tonal.c:apply_tonal")
-    chain("range", "pattern.c:query signal.c:query_signal signal.c:apply_range")
+    range = chain("range, patterned arguments", "pattern.c:query signal.c:query_signal " args "signal.c:apply_range")
+    if (range > q) q = range
     chain("mini a .. b", "pattern.c:query pattern.c:q_rangeseq")
     chain("add/sub/... (q_op, in query_tonal)", "pattern.c:query tonal.c:query_tonal")
-    chain("fastcat", "pattern.c:query pattern.c:q_fast pattern.c:q_slowcat")
+    chain("fastcat", "pattern.c:query pattern.c:q_fast pattern.c:q_slowcat pattern.c:q_early")
     chain("fast/slow, plain argument", "pattern.c:query pattern.c:with_arg pattern.c:q_apply pattern.c:q_fast")
     chain("stack", "pattern.c:query")
     b = chain("base: sp_query", "sp.c:sp_query")

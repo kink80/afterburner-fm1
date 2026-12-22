@@ -349,6 +349,50 @@ static void timing_test(void)
     CHECK(count(1, 1) + count(2, 1) + count(3, 1) == 0, "the other tracks: none");
 }
 
+/* ANGLE through the device's 1/16 queries. Compare the trace with the
+ * unlooped generator at its original time, including after a live turn. */
+static void ribbon_beat_test(void)
+{
+    static uint64_t tree[SP_TREE_BYTES / 8];
+    static sp_part ref = {.tree = (uint8_t *)tree};
+    sp_event cycle[2][16] = {0}, four_bars[64];
+    sp_error e;
+    fresh();
+    const char *source = "n(irand(10).sub(7).seg(16)).scale(\"c:minor\")";
+    compile_ref(&ref, source, 0);
+    for (int i = 0; i < 2; i++)
+        CHECK(sp_query(&ref, T(46 + i, 1), T(47 + i, 1), cycle[i], 16, &e) == 16, "source cycle has 16 notes");
+    CHECK(cycle[0][0].note == 39 && cycle[1][0].note == 43, "distinct cycle starts match Strudel");
+    CHECK(load(0, "n(irand(10).sub(7).seg(16)).scale(\"c:minor\").rib(46,1)", &e) == 0, "ANGLE ribbon loads");
+    CHECK(sp_query(&spt_part[0], T(0, 1), T(4, 1), four_bars, 64, &e) == 64,
+          "four complete ANGLE bars fit in the scratch pool");
+    CHECK(load(1, "note(36).beat(2,32).slow(2)", &e) == 0, "ANGLE beat loads");
+    CHECK(load(2, "n(irand(10).sub(7).seg(16)).scale(\"c:minor\").ribbon(slider(46,0,99,1),1)", &e) == 0,
+          "live ribbon offset loads");
+    run(PASS_BLOCKS);
+    play();
+    run(blocks_of(BAR120 + BAR120 / 2) + PASS_BLOCKS);
+    CHECK(spt_win == 24, "turn the offset during step 24");
+    spt_slider_turn(2, 0, 1);
+    run(blocks_of(BAR120));
+    CHECK(spt_win == 40, "restore the offset during step 40");
+    spt_slider_turn(2, 0, -1);
+    run(blocks_of(BAR120 + BAR120 / 2) - 2 * PASS_BLOCKS);
+    CHECK(count(0, 1) == 64 && count(2, 1) == 64, "four bars without duplicates or missing steps");
+    for (int i = 0; i < 64; i++) {
+        uint32_t at = at_of(T(i, 16));
+        CHECK(has_on(0, cycle[0][i % 16].note, at), "cycle 46 repeats at the original rate");
+        int shifted = i > 24 && i <= 40;
+        CHECK(has_on(2, cycle[shifted][i % 16].note, at), "live offset takes effect in the next window");
+    }
+    CHECK(count(1, 1) == 2 && count(1, 0) == 2, "one hit per two bars");
+    for (int i = 2; i < 64; i += 32) {
+        want[nwant++] = (tr_t){at_of(T(i, 16)), 1, 36, 114, 1};
+        want[nwant++] = (tr_t){at_of(T(i + 1, 16)), 1, 36, 0, 0};
+    }
+    CHECK(same(1, p0, now), "beat starts at step 2 and lasts one sixteenth");
+}
+
 /* 120 -> 90 BPM in bar 3, 64 samples after its start (a block start, 176448 samples from PLAY): 32 samples into
  * Felucca's step 1 (its step 0 counts from the end of PLAY's block), as its steps and the click keep them; the bar
  * at 90 BPM, 117600 samples, from 176384 (tempo_follow_test: many more) */
@@ -1055,6 +1099,14 @@ static void query_error_test(void)
     want[nwant++] = (tr_t){at_of(T(3, 1)), 0, 48, 0, 0};
     CHECK(same(0, p0, now), "cycle 1 (4800 notes) silent, cycles 0 and 2 play");
     CHECK(st.msg[0] != 0, "the query's message");
+#ifdef STRUDEL_DEVICE
+    /* A 300-event window fits the device scratch space. Playback still
+     * rejects it at the output limit, before publishing any partial list. */
+    sp_event events[300];
+    CHECK(has(st.msg, "more events than max"), "dense window reaches the playback event limit");
+    CHECK(sp_query(&spt_part[0], T(1, 1), T(17, 16), events, 300, &e) == 300,
+          "the 32 KiB workspace can evaluate all 300 events in one window");
+#endif
 }
 
 /* n("0 1 2") on SCALE MAJ, SCALE MIN in bar 2: bar 3 plays C D Eb */
@@ -1503,6 +1555,7 @@ int main(int argc, char **argv)
     tempo_follow_test();
     ext_late_test(120, 4, PASS_BLOCKS);           /* (clock_test's scenario, on its own, at every phase) */
     ext_late_test(133, 64, 2);                    /* (a pulse 828.9 samples: no whole number) */
+    ribbon_beat_test();
     if (fails) {
         printf("spt_test: %d failed\n", fails);
         return 1;

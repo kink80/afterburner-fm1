@@ -13,14 +13,17 @@ One expression per part, in Strudel's syntax (`n("<0 [2 4]>*2").scale("<C:minor 
 | Group | Functions |
 |---|---|
 | Building | `n`, `note`, `stack`, `cat`, `seq`, `fastcat`, `slowcat`, `silence`, `pure` |
-| Time | `fast`, `slow`, `early`, `late`, `rev`, `ply`, `iter`, `off`, `superimpose`, `layer` |
-| Structure, chance | `struct`, `mask`, `euclid`, `euclidRot`, `every`, `firstOf`, `lastOf`, `degradeBy`, `degrade`, `sometimesBy`, `sometimes`, `often`, `rarely`, `almostNever`, `almostAlways`, `segment` |
+| Time | `fast`, `slow`, `early`, `late`, `rib` / `ribbon`, `rev`, `ply`, `iter`, `off`, `superimpose`, `layer` |
+| Structure, chance | `struct`, `mask`, `beat`, `euclid`, `euclidRot`, `every`, `firstOf`, `lastOf`, `degradeBy`, `degrade`, `sometimesBy`, `sometimes`, `often`, `rarely`, `almostNever`, `almostAlways`, `segment` / `seg` |
 | Values | `add`, `sub`, `mul`, `div`, `range`, `scale`, `scaleTranspose`, `transpose` |
 | Signals | `sine`, `cosine`, `saw`, `tri`, `square`, `rand`, `irand`, `perlin` |
 | Note controls | `gain` and `velocity` (note velocity), `clip` and `legato` (note length) |
 | Knobs | `slider(value, min, max, step)`, numbered in the order they appear in the code. `sp_slider_info` gives a slider's value, min, max and step (q16; min 0, max 1, step 0 = none when omitted; all literal numbers within -32768..32767, else a compile error). `sp_set_slider` clamps to [min, max] whenever min < max; the code's initial value is kept as written |
 | Accepted, no effect | Sound controls (`cutoff`, `lpf`, `lpq`, `room`, `delay`, `delaytime`, `delayfeedback`, `attack`, `decay`, `sustain`, `release`, `shape`, `pan`, `orbit`, ...) and visuals (`color`, `pianoroll`, `punchcard`) |
 | Error | everything else, including `s`, `bank`, `jux`, `voicing`, `dict`, `chop`, `striate` |
+
+See [ribbon loops and beats](../../docs/STRUDEL.md#ribbon-loops-and-beats-in-uploaded-code) for examples.
+Both methods query the original pattern with live arguments. Ribbon intersects the source events with each loop, while beat takes the whole duration from the selected division. Use short query spans for dense patterns. Like Strudel's `restartJoin`, a ribbon may query the entire requested span once per loop to preserve signal sampling. Fixed segment grids can query just the overlapping part.
 
 Where it differs from Strudel on purpose (a MIDI note cannot carry what Strudel would do):
 
@@ -32,11 +35,16 @@ Where it differs from Strudel on purpose (a MIDI note cannot carry what Strudel 
 
 ## Memory
 
+The [FM-1 device profile](../src/strudel_device.h) provides 32 KiB of shared scratch space
+inside the [LCD canvas](../src/strudel_workspace.h). Playback still accepts up to 16 events per
+sixteenth per track. Each compiled pattern can use up to 16 KiB of the 64 KiB tree arena.
+The standalone library and its tests use the defaults below.
+
 Two pools, both fixed in size and set in `include/sp.h` (the library and its user must agree): `SP_TREE_BYTES` per part holds the compiled pattern, `SP_SCRATCH_BYTES` is shared by all parts and holds one query's events while it runs (queries are not reentrant). Running out of either is an error with a message, never a crash. `make test` prints each case's use and the peaks; `make measure` runs the cases with pools big enough for all of them, to show what a case that does not fit would need. The figures below are from the host (arm64, 64-bit pointers: an event in scratch is 80 bytes; on a 32-bit target it is 72).
 
 | Peak (bytes) | Tree | Scratch: compile | Scratch: one cycle `[k, k+1)` |
 |---|---|---|---|
-| The 261 test patterns | 1,072 | 432 | 5,376 (`lambda_dag`) |
+| The 278 test patterns | 1,072 | 432 | 5,376 (`lambda_dag`) |
 | The 19 tunes (as reduced) | 15,480 (`sml1_trimmed`) | 1,256 | 11,008 (`amensister`) |
 
 The device queries a cycle (or less) at a time. The tests also query each case's whole range (16 cycles for the tunes) at once; ten tunes need more scratch for that than 16 KB (up to 160,768 bytes, `amensister`), which `make test` reports and does not count as a failure. Two whole tunes need a bigger tree than 16 KB, `swimming` 63,528 bytes and `sml1` 21,872 (a note name in a string takes 88 bytes, 40 of them the word that `note()` replaces and leaves behind); the tests expect both to fail with "out of memory: pattern too big for the tree pool" and play trimmed versions.
@@ -51,13 +59,13 @@ The library recurses; `make stack` prints its frames (`-fstack-usage` with the s
 
 | Recursion | Limit (`sp.h`) | Bytes per level: the chain | At the limit |
 |---|---|---|---|
-| Query nesting (`sp_query`), one level per pattern node on the path | 64 (`SP_MAX_NEST`) | 1,376 worst, `euclid` with three patterned arguments: `query` 144 + `q_euclid` 112 + 3 × `join_level` 288 + `apply_euclid` 256. Others: `ply` with a patterned argument 1,248 (`query` 144 + `query_structure` 400 + `with_arg` 80 + `join_arg` 128 + `apply_ply` 496); `degradeBy` 1,008, `iter` 992, `every` 944 (the same chain with their `apply_`); `range` 928; `fastcat` 480 (`query` + `q_fast` 128 + `q_slowcat` 208); `stack` 144 (`query`) | 88,368 (64 × 1,376 + `sp_query`'s 304) |
+| Query nesting (`sp_query`), one level per pattern node on the path | 64 (`SP_MAX_NEST`) | 1,568 worst for `euclid` with three patterned arguments, from `query` 144 + `with_args` 112 + 3 × `join_level` 304 + `apply_euclid` 96 + `apply_structure` 304. With two patterned arguments, `range` uses 1,360, `ribbon` 1,296 and `beat` 1,184. | 100,656 (64 × 1,568 + `sp_query`'s 304) |
 | Code nesting (parser: calls, arguments, functions as arguments) | 32 (`SP_MAX_PARSE_DEPTH`) | 704: `parse_unary` 176 + `call` 272 + `parse_expr` 128 + `parse_term` 128 (a function as an argument is two levels for the same 704) | 22,528 |
-| Mini-notation nesting | 32 (`SP_MAX_MINI_DEPTH`) | 736: `slice` 144 + `stack_or_choose` 128 + `sequence` 192 + `element` 272 | 23,552 |
+| Mini-notation nesting | 32 (`SP_MAX_MINI_DEPTH`) | 752 from `slice` 144 + `stack_or_choose` 128 + `sequence` 208 + `element` 272 | 24,064 |
 | Lambdas inside lambdas | 8 (`SP_MAX_LAMBDA_DEPTH`) | none of their own: each is a function argument, within the parser's levels | - |
 | Compile-time walks of the tree (lambdas, `n()`/`note()`, the nesting check) | 64 (`SP_MAX_NEST`) | 96 (`subst`, lambda substitution), 64 (`map_node`, `sh_scan`, `pf_node`, `nest_height`), 48 (`node_unmark`) | 6,144 |
 
-Worst cases: a query uses at most about 88 KB (the deepest tune nests 24 levels: at most 33 KB); a compile at most about 47 KB (code nested 32 deep around a mini-notation string nested 32 deep, 46,080, plus `sp_compile` 208, `js_parse` 304 and `mini_parse` 80). `sp_compile` rejects a pattern with more than `SP_MAX_NEST` nodes on a path ("pattern nested too deeply"), so a compiled pattern never fails a query for its depth. Lambdas are substituted while compiling, so they add nothing to a query.
+The host estimates at the default limits are 100,656 bytes for a query and 47,184 bytes for compilation. The hardware profile sets lower nesting limits in [strudel_device.h](../src/strudel_device.h) and checks available stack before descending. `sp_compile` rejects a pattern with more than `SP_MAX_NEST` nodes on a path ("pattern nested too deeply"), so a compiled pattern never fails a query for its depth. Lambdas are substituted while compiling, so they add nothing to a query.
 
 The limits (and the pool sizes) can be set with `-D` when building the library and its user, e.g. `-DSP_MAX_NEST=32` to halve the worst query stack; `SP_MAX_VISITS` (65,536 node visits) and `SP_MAX_PIECES` (8,192 cycle pieces) bound a query's work rather than its stack.
 

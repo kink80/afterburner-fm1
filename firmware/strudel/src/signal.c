@@ -226,8 +226,7 @@ node_t n_irand(sp_part *p, node_t n) { return with_kids(p, N_IRAND, &n, 1, 0); }
 
 node_t n_range(sp_part *p, node_t min, node_t max, node_t pat)
 {
-    node_t k[3] = {min, max, pat};
-    return with_kids(p, N_RANGE, k, 3, 0);
+    return n_pair_args(p, N_RANGE, min, max, pat);
 }
 
 /* pat.struct(pure(true)._fast(rate)) */
@@ -316,8 +315,9 @@ static SP_NOINLINE haps_t apply_irand(qctx_t *q, node_t n, const value_t *arg, s
 
 /* pat.mul(max - min).add(min), each Strudel's appLeft with a pure number: a hap is cut
  * where its whole (or part) crosses a cycle */
-static SP_NOINLINE haps_t apply_range(qctx_t *q, node_t n, const value_t *lo, const value_t *hi, span_t s)
+static SP_NOINLINE haps_t apply_range(qctx_t *q, node_t n, const value_t *const *args, span_t s)
 {
+    const value_t *lo = args[0], *hi = args[1];
     const node_hdr *h = node_at(q->p, n);
     haps_t r = {scratch_mark(), 0};
     sp_time mn, mx, d;
@@ -358,53 +358,22 @@ static SP_NOINLINE haps_t apply_range(qctx_t *q, node_t n, const value_t *lo, co
     return res;
 }
 
-/* range(min, max, pat): register's join, min.fmap(...).appLeft(max).innerJoin(), unless
- * both are pure */
-static SP_NOINLINE haps_t q_range(qctx_t *q, node_t n, span_t s)
-{
-    const node_hdr *h = node_at(q->p, n);
-    node_hdr *lo = node_at(q->p, h->kid[0]), *hi = node_at(q->p, h->kid[1]);
-    if (lo->kind == N_PURE && hi->kind == N_PURE)
-        return apply_range(q, n, node_payload(lo), node_payload(hi), s);
-
-    haps_t outer = {scratch_mark(), 0};
-    settle(&outer, query(q, h->kid[0], s));
-    haps_t res = {outer.h + outer.n, 0};
-    for (uint32_t i = 0; i < outer.n && !q->fail; i++) {
-        hap_t o = outer.h[i];
-        haps_t m = query(q, h->kid[1], whole_or_part(&o));
-        uint32_t k = 0;
-        for (uint32_t j = 0; j < m.n; j++)   /* max's haps, cut to the min hap's part */
-            if (span_sect(o.part, m.h[j].part, &m.h[k].part)) m.h[k++].v = m.h[j].v;
-        haps_t got = {m.h + k, 0};
-        for (uint32_t j = 0; j < k && !q->fail; j++)
-            settle(&got, apply_range(q, n, o.v, m.h[j].v, m.h[j].part));
-        settle(&res, got);   /* over max's haps, no longer needed */
-    }
-    haps_t r = {outer.h, 0};
-    settle(&r, res);
-    return r;
-}
-
 /* pat.struct(structure) = pat.keepif.out(structure): Strudel's appRight; each true structure
  * hap queries pat over its whole and keeps pat's haps cut to its part, with its whole */
-static SP_NOINLINE haps_t q_segment(qctx_t *q, node_t n, span_t s)
+SP_NOINLINE haps_t apply_structure(qctx_t *q, node_t pat, haps_t st)
 {
-    const node_hdr *h = node_at(q->p, n);
-    haps_t st = {scratch_mark(), 0};
-    settle(&st, query(q, h->kid[0], s));
     haps_t res = {st.h + st.n, 0};
     for (uint32_t i = 0; i < st.n && !q->fail; i++) {
-        hap_t t = st.h[i];
-        if (!val_truthy(t.v)) continue;   /* keepif: b ? a : undefined, then removeUndefineds */
-        haps_t r = query(q, h->kid[1], whole_or_part(&t));
+        const hap_t *t = &st.h[i];
+        if (!val_truthy(t->v)) continue;   /* keepif: b ? a : undefined, then removeUndefineds */
+        haps_t r = query(q, pat, whole_or_part(t));
         uint32_t k = 0;
         for (uint32_t j = 0; j < r.n; j++) {
             span_t part;
-            if (!span_sect(r.h[j].part, t.part, &part)) continue;
+            if (!span_sect(r.h[j].part, t->part, &part)) continue;
             r.h[k] = r.h[j];
-            r.h[k].whole = t.whole;
-            r.h[k].has_whole = t.has_whole;
+            r.h[k].whole = t->whole;
+            r.h[k].has_whole = t->has_whole;
             r.h[k].part = part;
             k++;
         }
@@ -475,8 +444,8 @@ SP_NOINLINE haps_t query_signal(qctx_t *q, node_t n, span_t s)
     case N_SIGNAL: return q_signal(q, h, s);
     case N_SLIDER: return q_slider(q, h, s);
     case N_IRAND: return join_arg(q, n, s, apply_irand);   /* reify(n).fmap(...).innerJoin(): no shortcut */
-    case N_RANGE: return q_range(q, n, s);
-    case N_SEGMENT: return q_segment(q, n, s);
+    case N_RANGE: return with_args(q, n, s, apply_range);
+    case N_SEGMENT: return apply_structure(q, h->kid[1], query(q, h->kid[0], s));
     case N_DEGRADE: return with_arg(q, n, s, apply_degrade);
     case N_CHOOSE: return q_choose(q, n, s);
     default: q_fail(q, "internal: node kind not handled"); return r;
