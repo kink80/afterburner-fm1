@@ -219,6 +219,45 @@ static void cp_write_cell(const cp_cell *c, const cp_bank *bank)
 }
 #include "ui_generate.c"
 
+static void cp_write_notes(const cp_row *r,const cp_cell *cells,const cp_bank *bank,const mx_bank *motion)
+{
+    if (r->gen==GEN_RIB) {
+        gen_rib(r);
+        return;
+    }
+    cp_put("\nnote(\"");
+    if (gen_free(r)) {
+        cp_put("<");
+        for (int i=0;i<gen_period(r);i++) {
+            cp_cell c=cells[gen_index(r,i)];
+            c.weight=0;
+            if (i) cp_put(" ");
+            cp_write_cell(&c,bank);
+        }
+        cp_put(">");
+    } else if (r->gen && r->gen!=GEN_STRUCT) {
+        cp_cell out[32];
+        int n=gen_make(r,cells,out);
+        cp_sequence(out,n,bank);
+    } else cp_sequence(cells,r->len,bank);
+    cp_put("\")");
+    if (r->gen && r->gen!=GEN_STRUCT) {
+        if (gen_free(r)) cp_put(".fast(16)");
+        if (r->knob[3]!=10) {
+            cp_op gate={CP_GATE,r->knob[3],1,1,0,0};
+            cp_transform(&gate,motion);
+        }
+    } else if (!r->gen && r->hits) {
+        cp_put(".euclidRot(");
+        cp_number(r->hits);
+        cp_put(",");
+        cp_number(r->steps);
+        cp_put(",");
+        cp_number(r->rot);
+        cp_put(")");
+    }
+}
+
 static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const cp_bank *bank, const mx_bank *motion, const cp_pins *pins)
 {
     int i;
@@ -268,37 +307,7 @@ static void cp_write_row(const cp_row *r, const cp_cell *cells, int lane, const 
         if (r->gen==GEN_STRUCT) { cp_put(" mask="); cp_number(r->mask); cp_field(r->gate_off); }
         cp_put(" src="); cp_sequence(cells,r->len,bank);
     }
-    cp_put("\nnote(\"");
-    if (gen_free(r)) {
-        cp_put("<");
-        for (i=0;i<gen_period(r);i++) {
-            cp_cell c=cells[gen_index(r,i)];
-            c.weight=0;
-            if (i) cp_put(" ");
-            cp_write_cell(&c,bank);
-        }
-        cp_put(">");
-    } else if (r->gen && r->gen!=GEN_STRUCT) {
-        cp_cell out[32];
-        int n=gen_make(r,cells,out);
-        cp_sequence(out,n,bank);
-    } else cp_sequence(cells,r->len,bank);
-    cp_put("\")");
-    if (r->gen && r->gen!=GEN_STRUCT) {
-        if (gen_free(r)) cp_put(".fast(16)");
-        if (r->knob[3]!=10) {
-            cp_op gate={CP_GATE,r->knob[3],1,1,0,0};
-            cp_transform(&gate,motion);
-        }
-    } else if (!r->gen && r->hits) {
-        cp_put(".euclidRot(");
-        cp_number(r->hits);
-        cp_put(",");
-        cp_number(r->steps);
-        cp_put(",");
-        cp_number(r->rot);
-        cp_put(")");
-    }
+    cp_write_notes(r,cells,bank,motion);
     if (cp_cycles(r) > 1) {
         cp_put(".slow(");
         cp_number(cp_cycles(r));
@@ -415,7 +424,7 @@ static int cp_read_row(const char **src, cp_track *p)
     if (cp_take(src, " bars=") && !cp_read_num(src, 1, 255, &r->cycles)) return 0;
     p->used += r->len;
     if (cp_take(src," gen=")) {
-        if (!cp_read_num(src,1,GEN_COUNT-1,&r->gen) || (p->drum && r->gen==GEN_ARP)) return 0;
+        if (!cp_read_num(src,1,GEN_COUNT-1,&r->gen) || !gen_allowed(r->gen,p->drum)) return 0;
         for (i=0;i<4;i++)
             if (!cp_read_num(src,gen_lo[r->gen][i],gen_hi[r->gen][i],&r->knob[i])) return 0;
         if (r->gen==GEN_STRUCT && (!cp_take(src," mask=") ||
@@ -428,7 +437,7 @@ static int cp_read_row(const char **src, cp_track *p)
         if (!cp_read_cell(src,p,c,l,0)) return 0;
     }
     if (r->gen) {
-        if (!cp_take(src,"\nnote(\"")) return 0;
+        if (!cp_take(src,r->gen==GEN_RIB ? "\nnote(irand(" : "\nnote(\"")) return 0;
     } else if (!cp_take(src, "\")")) return 0;
     while (**src && **src != '\n') (*src)++;  /* verify suffix with cp_write */
     return 1;

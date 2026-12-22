@@ -318,6 +318,7 @@ static void cp_rhythm(cp_row *r, const int *k)
  * arp print the whole phase cycle, never truncate at a bar boundary. */
 static int gen_print(cp_row *r)
 {
+    if (r->gen==GEN_RIB) { cp_notice("LIVE RIB"); return 0; }
     int bars=cp_cycles(r), n=cp_count(r);
     int gate=r->knob[3]!=10;
     if (gate && n==CP_OPS) { cp_notice("MAKE ROOM FOR GATE"); return 0; }
@@ -910,8 +911,8 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             cp_change(&r->cycles, sel, 0, 255);
             if (CP_PRESS(B_LFO) && r->gen==GEN_STRUCT) r->gate_off^=1;
             else if (CP_PRESS(B_ENV) || CP_PRESS(B_LFO)) {
-                r->gen=CP_PRESS(B_LFO) ? GEN_STRUCT : (r->gen+1)%GEN_COUNT;
-                if (p->drum && r->gen==GEN_ARP) r->gen=GEN_STRUCT;
+                if (CP_PRESS(B_LFO)) r->gen=GEN_STRUCT;
+                else do { r->gen=(r->gen+1)%GEN_COUNT; } while (!gen_allowed(r->gen,p->drum));
                 memcpy(r->knob,gen_start[r->gen],4);
                 r->mask=r->gen==GEN_STRUCT ? gen_masks[0] : 0;
                 r->gate_off=cp.touch=0;
@@ -1228,17 +1229,23 @@ static void cp_stack_keys(int drum)
 
 static void cp_assign_view(const cp_track *p)
 {
-    int key=cp_pin_target(p);
+    int rib=p->row[0].gen==GEN_RIB;
+    int key=rib ? 0 : cp_pin_target(p);
     cv_begin(240,118,T_BG);
     cp_head(p,"HOME KNOBS");
-    cv_text(8,38,&AF_S,key>0 && cp.page==CP_CHAIN ? cp_pin_label(p,key) : "SELECT",T_THEME);
-    cv_text_r(232,37,&AF_M,key<0 ? "EMPTY" : pin_edit.kind>=PIN_HITS ? cp_pin_label(p,key) : pin_names[pin_edit.kind],T_ACCENT,T_BG);
-    cv_text(8,66,&AF_S,"SELECT  PARAMETER",T_MID);
-    cv_free_text(8,90,&AF_S,*cp_message() ? cp_message() : "TURN A HOME KNOB",T_TEXT,T_BG,224);
+    if (rib) {
+        cv_text(8,38,&AF_M,"RIB USES HOME",T_THEME);
+        cv_text(8,66,&AF_S,"LEAVE RIB TO RESTORE PINS",T_TEXT);
+    } else {
+        cv_text(8,38,&AF_S,key>0 && cp.page==CP_CHAIN ? cp_pin_label(p,key) : "SELECT",T_THEME);
+        cv_text_r(232,37,&AF_M,key<0 ? "EMPTY" : pin_edit.kind>=PIN_HITS ? cp_pin_label(p,key) : pin_names[pin_edit.kind],T_ACCENT,T_BG);
+        cv_text(8,66,&AF_S,"SELECT  PARAMETER",T_MID);
+        cv_free_text(8,90,&AF_S,*cp_message() ? cp_message() : "TURN A HOME KNOB",T_TEXT,T_BG,224);
+    }
     cv_blit(0,0);
     cv_begin(240,122,T_BG);
     for (int i=0;i<4;i++) {
-        int n=p->pins.key[i],x=7+i%2*116,y=2+i/2*58;
+        int n=cp_home_key(p,i),x=7+i%2*116,y=2+i/2*58;
         uint16_t bg=n && n==key ? T_THEME : T_SURF;
         char b[]="K1";
         b[1]+=i;
@@ -1470,7 +1477,7 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
         fmt_int(b,steps);
         str_cpy(b+str_len(b)," STEPS",7);
         cv_text(130,65,&AF_M,b,T_TEXT);
-        cv_text(130,90,&AF_S,r->gen ? "REC  PRINT" : "LFO  STRUCT",T_THEME);
+        cv_text(130,90,&AF_S,r->gen==GEN_RIB ? "HOME  K1-4" : r->gen ? "REC  PRINT" : "LFO  STRUCT",T_THEME);
     } else {
         int rows = (steps+31)/32, cols = (steps+rows-1)/rows;
         int w = 224/cols, h = 108/rows;
@@ -1484,7 +1491,7 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
     cv_blit(0,68);
     cv_begin(240,50,T_BG);
     if (r->gen) {
-        for (int k=0;k<4;k++) cp_knob(k,gen_labels[r->gen][k],gen_label(r,k),r->knob[k]*(k==3 ? 10 : 1));
+        for (int k=0;k<4;k++) cp_knob(k,gen_labels[r->gen][k],gen_label(r,k),gen_value(r,k,r->knob[k]));
     } else {
     cp_knob(0,"HITS",hits ? 0 : "OFF",hits);
     cp_knob(1,"DIVS",0,steps);
@@ -1668,6 +1675,17 @@ static int cp_draw(void)
  * 16 columns. Each kit lane uses its own length and shares the same width. */
 static void cp_home_map(const cp_track *p, int lane)
 {
+    if (p->row[0].gen==GEN_RIB) {
+        const uint8_t *notes=gen_rib_preview(p->row);
+        int steps=gen_steps(p->row);
+        /* Fixed pitch axis from MIDI 51 to 74 keeps SHIFT visible. */
+        for (int i=0;i<steps;i++) {
+            int x=224*i/steps, w=224*(i+1)/steps-x-2;
+            cv_rect(8+x,2,w,54,i%4 ? T_SURF : T_GRID);
+            cv_rect(8+x,3+2*(74-notes[i]),w,5,cp_muted(song.sel,lane) ? T_DIM : T_THEME);
+        }
+        return;
+    }
     int rows = p->drum ? NLANE : 1;
     for (int l = 0; l < rows; l++) {
         const cp_row *r = &p->row[l];
@@ -1704,9 +1722,10 @@ static void cp_home(void)
     sound_name(TSEL,name);
     int muted = cp_muted(t,lane);
     int hot = ui.hot_t && ui.hot_col < 4 && focus_value[0];
-    fmt_int(b,r->len);
+    int steps=r->gen==GEN_RIB ? gen_steps(r) : r->len;
+    fmt_int(b,steps);
     const char *value = muted ? "MUTE" : r->len ? b : "EMPTY";
-    const char *unit = value == b ? r->len == 1 ? "STEP" : "STEPS" : "";
+    const char *unit = value == b ? steps == 1 ? "STEP" : "STEPS" : "";
     if (hot) {
         str_cpy(b,focus_value,focus_digits+1);
         value = b;
@@ -1757,7 +1776,8 @@ static void cp_home(void)
             fmt_int(b,cp_cycles(r));
             str_cpy(b+str_len(b),cp_cycles(r)==1 ? " BAR" : " BARS",6);
             cv_text(8,63,&AF_S,b,T_TEXT);
-            if (r->hits) {
+            if (r->gen==GEN_RIB) cv_text_in(60,63,120,&AF_S,"RIB",T_THEME,T_BG);
+            else if (r->hits) {
                 str_cpy(b,"EUC  ",6);
                 cp_ratio(b+5,r->hits,r->steps);
                 cv_text_in(60,63,120,&AF_S,b,T_THEME,T_BG);

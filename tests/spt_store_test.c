@@ -883,6 +883,17 @@ int main(void)
     project_load(2);
     CHECK(cp_get(0)->used==2 && !spt_active(1) && !cp_get(1)->used &&
           cp_get(2)->used==2, "skip unsupported track and retain both editable neighbors");
+    static const char rib[] = "// FM1 NOTES 1\n"
+        "// 0 2 0 16 0 2 fx=1 28 39 1 1 home= 256 0 0 0 bars=1 gen=6 10 2 16 47 src=48 50\n"
+        "note(irand(10).add(-7).seg(16).add(60)).rib(47,1)";
+    CHECK(!load(1,rib) && !project_save(2), "save native RIB on T2");
+    power_on();
+    project_load(2);
+    cp_track *p=cp_get(1);
+    CHECK(code_is(1,rib) && !p->locked && p->row->gen==GEN_RIB && p->row->knob[3]==47 &&
+          p->used==2 && p->cells[1].note==51 && p->pins.key[0]==256 && p->row->ops[0].type==CP_ACID &&
+          !spt_part[1].slider_count && code_is(0,pattern) && code_is(2,pattern),
+          "panel restore keeps RIB, source, FX, original pins and neighboring tracks");
     if (!fails) printf("panel-only project restore passed\n");
     return !!fails;
 #endif

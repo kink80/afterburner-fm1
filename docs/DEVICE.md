@@ -1,13 +1,13 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.7.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.7.0-s25` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.8.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.8.0-s26` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This experimental build is based on Felucca 1.6.1.
 
 ## Before installing
 
-> **Upgrading from 0.6.0 or earlier** — Tracks that previously displayed CODE load empty in 0.7.0. Saving over the project writes those tracks as empty. Keep the original expressions elsewhere and convert them into editable steps and FX before importing them again.
+> **Upgrading from 0.6.0 or earlier** — Tracks that previously displayed CODE load empty in 0.7.0 and later. Saving over the project writes those tracks as empty. Keep the original expressions elsewhere and convert them into editable steps and FX before importing them again.
 
 > **Switching firmware can erase user data.** On one physical FM-1, the 0.1.0 release installed from Felucca + Strudel s19 and retained all four saved projects with their patterns. After switching to stock V15 and installing 0.1.0 again, slot D was empty, the saved pattern data for all four slots and all three user samples were gone, and settings had changed. A visible project name does not guarantee its patterns survived.
 >
@@ -39,8 +39,8 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.7.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.7.0).
+Download the matching **source archive**, **afterburner-0.8.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.8.0).
 Extract the source. Put the firmware and checksum file alongside this project's README.
 From that directory on macOS or Linux, run these checks with Python 3 installed.
 
@@ -53,13 +53,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.7.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.8.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.7.0.fwsc
+python tools/fm1_install.py afterburner-0.8.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -95,7 +95,7 @@ out any new work and check the sizes of USR1–3.
 | K1–K4 in Euclid | Hits, steps, rotation, rate |
 | ENV in Rhythm | Cycle through generators |
 | LFO in Rhythm | Open STRUCT, then toggle its bypass |
-| REC in a generator | Print the loop to Notes. In STRUCT, reset the grid |
+| REC in a generator | Print the loop to Notes. In STRUCT, reset the grid. RIB stays live |
 | First black key in melodic FX | Insert ADD. Tap LFO to edit its offsets |
 | Second black key in melodic FX | Insert UNISON. K2 selects 1–3 oscillators |
 | Third black key in melodic FX | Insert VIBRATO. K2 sets depth. Hold LFO and turn K4 for rate |
@@ -112,7 +112,7 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s25 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s26 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
@@ -190,6 +190,8 @@ to apply or **EDIT** to cancel. Hold **LFO** for detailed editing.
 Each instrument has four Home knobs. Blank slots stay idle. A kit shares
 four slots across its drum lanes. The sound itself stays editable on the
 sound pages. HOME LEVELS keeps the first four levels.
+While [RIB](#live-rib-on-angle) is active, its four controls take over
+Home for that instrument. Leave RIB to use or change the saved assignments.
 
 1. From Home tap **SEQ** for Rhythm or **FX** for Pattern FX.
    Select an existing effect, or add one with a white key.
@@ -424,7 +426,8 @@ empty part, tap ARP to add notes or drum hits, SEQ for rhythm or SCL to
 edit global harmony.
 
 The map shows the written pattern before effects. Longer phrases fit into
-16 columns. For kits, each of the eight rows spans its own pattern length.
+16 columns. In RIB the map shows the generated cycle with up to 32 steps.
+For kits, each of the eight rows spans its own pattern length.
 The selected drum is orange. Below the map are the bar count, Euclidean
 rhythm if set, FX count and the first eight effects in order. A line through
 an effect means bypassed.
@@ -475,7 +478,7 @@ another edit or switching tracks or lanes.
 ### Rhythm generators
 
 Start with notes in **ARP**, then tap **SEQ**. Tap **ENV** to move through Euclid,
-T-GATE, RGEN, PGEN, TRANCE ARP and STRUCT. Drum lanes skip TRANCE ARP. On a blank
+T-GATE, RGEN, PGEN, TRANCE ARP, STRUCT and RIB. Drum lanes skip TRANCE ARP and RIB. On a blank
 drum lane, ENV supplies one hit to get you started. Each mode opens at its
 defaults. Returning to Euclid brings back its previous settings.
 
@@ -486,6 +489,7 @@ defaults. Returning to Euclid brings back its previous settings.
 | PGEN | Density | Seed | Style | Gate % |
 | TRANCE ARP | Direction | Reset after 1–16 hits or free | Rhythm | Gate % |
 | STRUCT | Grid preset | Rotate | Steps per bar, 1–16 | Gate % |
+| RIB | Range 1–15 | Shift −9 to 0 | Steps 1–32 | Source cycle 0–127 |
 
 **T-GATE** chops the source into pulses. **RGEN** advances to the next source
 cell per hit and holds simple notes until the next hit for up to eight grid
@@ -502,10 +506,35 @@ Other rhythms restart each loop. K2 can restart the sequence earlier.
 
 These four generators keep your source cells editable in ARP. SELECT adjusts bars.
 Rhythm assignments on HOME follow the four controls of the current mode.
-Press **REC** in a generator to print the result to ordinary editable steps.
+Press **REC** in one of these four modes to print the result to ordinary editable steps.
 Printing a free arp includes the full phase cycle. Printing requires simple
 cells and enough project space. A short gate uses one FX slot. Hold **SAVE**
 to undo the last change. Saving the project also works without printing.
+
+### Live RIB on ANGLE
+
+RIB requires AFTERBURNER 0.8.0 or later. Version 0.7.0 loads a saved RIB
+track empty. Keep a copy of the original project if you plan to downgrade.
+
+1. Load **ANGLE** from **slot C** and select **T2 Acid** with **ALGO**.
+2. Tap **SEQ → LFO → ENV**. LFO jumps to STRUCT and ENV advances to RIB.
+3. Tap **HOME** and press **PLAY**. K1 **RANGE** starts at **10**, K2
+   **SHIFT** at **−7**, K3 **STEPS** at **16** and K4 **CYCLE** at **46**.
+   The same controls work in SEQ.
+4. Turn **K4** one click to **47** to hear a different repeating phrase.
+   Turn back to **46** to recover the original. Changes take effect at
+   the next sixteenth-note window.
+
+RIB samples one source cycle and repeats it. At each step, RANGE sets
+the number of possible values starting at zero. SHIFT moves them together.
+With ANGLE's scale follow, the defaults give degrees −7 through +2.
+SELECT in SEQ sets the phrase duration independently of the source cycle.
+
+**ARP** edits the stored notes you hear again when you leave RIB.
+**FX** edits the active chain throughout. **REC** keeps RIB live.
+Saving the project preserves the generator, its settings, notes, FX and
+Home assignments. To leave RIB, tap **SEQ → ENV** to return to Euclid.
+On the original Acid track, Home returns to **ACID ENV, DRIVE, DUCK, VOL**.
 
 ### Independent gate rhythm
 
