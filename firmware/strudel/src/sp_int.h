@@ -87,6 +87,12 @@ enum {
     N_EUCLID,     /* kids: pulses, steps[, rotation], pattern. euclid / euclidRot: pat.struct(bjorklund) */
     N_RIBBON,     /* kids: offset, cycles, pattern. Restart the shifted pattern every cycles */
     N_BEAT,       /* kids: position, divisions, pattern. One division per source value */
+    N_ZOOM, /* start, end, source. Stretch a section of each cycle */
+    N_BITE,       /* slice index pattern, slice count, source */
+    N_ECHO,       /* count, delay, feedback, source */
+    N_PRESS,      /* offset within each event, source */
+    N_PLYCAT,     /* bound count, then successive transforms for a live plyWith */
+    N_SQUEEZE,    /* N_BIND with the body focused on the outer whole */
     N_RANGESEQ,   /* kids: from, to. Mini-notation's "a .. b": from.squeezeBind(a => to.bind(b =>
                    * fastcat(a, a +- 1, ... b))); aux: the V_ field it makes */
     /* structure.c */
@@ -107,7 +113,7 @@ enum {
 };
 enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_SET };      /* N_OP's aux; OP_SET: pat.gain(x) = pat.set(gain(x)) */
 enum { TN_SCALE, TN_STRANS, TN_TRANSPOSE };           /* N_TONAL's aux */
-enum { EVERY_FIRST, EVERY_LAST, EVERY_EVERY };   /* N_EVERY's aux: firstOf, lastOf, every (names errors) */
+enum { EVERY_FIRST, EVERY_LAST, EVERY_EVERY, EVERY_BRAK = 255 };   /* N_EVERY's aux: firstOf, lastOf, every (names errors) */
 /* payload: its size in bytes. mark: 0, except during a compile-time walk of the tree (func_apply,
  * n() / note()), which keeps its memo there and clears it before returning. */
 typedef struct { uint8_t kind, aux; uint16_t nkids; uint16_t payload, mark; node_t kid[]; } node_hdr;
@@ -213,6 +219,8 @@ node_t n_rangeseq(sp_part *p, node_t from, node_t to);
 
 /* ---- structure.c ---- */
 node_t n_rev(sp_part *p, node_t pat);
+node_t n_echo(sp_part *p, const node_t *kids);
+node_t n_press(sp_part *p, node_t amount, node_t pat);
 node_t n_ply(sp_part *p, node_t factor, node_t pat);
 node_t n_iter(sp_part *p, node_t times, node_t pat);
 node_t n_every(sp_part *p, node_t n, node_t pat, node_t fpat, int which);   /* which: EVERY_ */
@@ -242,6 +250,9 @@ int    cycles_next(qctx_t *q, cycles_t *c, span_t *piece);
 /* register's patterned first argument: kid 0 of n. A pure one is applied directly, else
  * arg.fmap(x => f(x, pat)).innerJoin(): f over each argument hap's part. */
 typedef haps_t (*apply_t)(qctx_t *q, node_t n, const value_t *arg, span_t s);
+haps_t q_early(qctx_t *q, sp_time t, node_t n, span_t s);
+span_t focus_in(const hap_t *o, int *e);
+void focus_out(haps_t *r, const hap_t *o, int *e);
 haps_t with_arg(qctx_t *q, node_t n, span_t s, apply_t f);
 haps_t join_arg(qctx_t *q, node_t n, span_t s, apply_t f);   /* the same, never the shortcut */
 /* Two or three registered arguments followed by the pattern. */
