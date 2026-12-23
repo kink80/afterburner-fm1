@@ -4,6 +4,10 @@
 
 **A six-part Strudel groovebox for the M-VAVE FM-1.** Build a beat, give a bass line its own loop length and let a melody follow changing chords. The whole arrangement runs on the instrument.
 
+**[▶ Play AFTERBURNER in your browser](https://kink80.github.io/afterburner-fm1/)** · [Open a blank Studio](https://kink80.github.io/afterburner-fm1/?studio)
+
+Press **Play ANGLE** to hear the demo. Tap **SEQ** on T2 and drag **KNOB 4** up one step to change the Acid loop. The demo and Studio keep separate local saves. No hardware connection is needed.
+
 > **Back up before flashing or returning to stock.** Switching through V15 erased patterns and user samples on our test device. [Read the storage limits and recovery notes](docs/DEVICE.md#before-installing) first.
 
 [Releases](https://github.com/kink80/afterburner-fm1/releases) · [Panel guide](docs/DEVICE.md) · [Pattern language](docs/STRUDEL.md) · [Build from source](BUILDING.md)

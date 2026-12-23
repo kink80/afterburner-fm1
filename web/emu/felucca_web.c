@@ -498,3 +498,13 @@ EXPORT uint32_t web_screen_draws(void) { return web_draws; }
 EXPORT uint32_t web_now_ms(void) { return fm1_ms; }
 EXPORT uint32_t web_playing(void) { return song.playing; }
 EXPORT uint32_t web_sample_rate(void) { return FS; }
+
+#ifdef STRUDEL_DEVICE
+/* Diagnostics for the browser demo build and its save/reload test. */
+EXPORT const char *web_pattern(uint32_t track)
+{
+    return track < NTRK ? spt_source(track) : "";
+}
+EXPORT uint32_t web_selected(void) { return song.sel; }
+EXPORT uint32_t web_tempo(void) { return song.g[G_BPM]; }
+#endif
