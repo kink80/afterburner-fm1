@@ -74,3 +74,24 @@ contains licensed JieLi resources. Distribute the matching source and notices.
 See [LICENSING.md](LICENSING.md) and [the hardware guide](docs/DEVICE.md).
 The test script exercises the panel, pattern engine, storage, updater, loader,
 installer and static target budget. It does not write to a connected device.
+
+## Browser player
+
+After generating the firmware tables, use Zig 0.14.1, Node.js 24 and Python
+with Pillow. Set `ZIG` to the Zig executable if it is outside your PATH.
+
+```sh
+python3 web/emu/player.py
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/player
+```
+
+Open [the local player](http://127.0.0.1:8080/). Use HTTPS for a public
+deployment because the sound engine runs in an AudioWorklet. The site
+is static. Publish only the files generated in `build/player` from a
+clean checkout. The Source and Licenses links refer to the current commit.
+
+The browser build uses the Strudel device profile and simulated storage.
+`web/emu/angle.mjs` enters ANGLE on an empty virtual instrument, checks
+cold boot and audio, then writes the demo's initial sectors. No device
+backup or MIDI connection is required. Studio and ANGLE store their
+projects in separate browser storage entries.
