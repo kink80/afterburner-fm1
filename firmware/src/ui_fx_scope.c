@@ -12,6 +12,23 @@ static void cp_scope_graph(const cp_track *p, const cp_row *r, const cp_op *o,
     int type = o->type, amount = o->amount;
     int base = cp_curve_y(amount*16);
     const mx_src *s=mx_get(p,o);
+    if (type==CP_DUCK) {
+        int from=o->source/(NLANE+1), key=o->source%(NLANE+1);
+        char b[16]={'T',(char)('1'+from),' ',0};
+        str_cpy(b+3,key ? drum_lane_name(&trk[from],key-1) : "ALL",sizeof b-3);
+        cv_text(8,1,&AF_S,b,theme);
+        fmt_int(b,duck_ms[o->release]);
+        str_cpy(b+str_len(b)," ms",4);
+        cv_text_r(232,1,&AF_S,b,T_TEXT,T_BG);
+        /* Gain after one trigger, scaled to the selected recovery time. */
+        for (int x=0;x<224;x++) {
+            int y=23+amount*(223-x)*38/22300;
+            cv_rect(8+x,y,1,65-y,T_TINT);
+            cv_rect(8+x,y,1,3,theme);
+        }
+        cv_text(8,70,&AF_S,wave_hold ? "RELEASE LFO  BACK" : "HOLD LFO  SOURCE",T_MID);
+        return;
+    }
     if (type==CP_ADD) {
         char label[CP_ADD_TEXT];
         cv_text(8,6,&AF_S,"LFO  EDIT OFFSETS",theme);
@@ -156,8 +173,7 @@ static void cp_scope(const cp_track *p, const cp_row *r)
         cv_text(74,81,&AF_S,"LFO",T_MID);
         cv_text(101,81,&AF_S,shape,o->sweep ? theme : T_MID);
     }
-    if (type==CP_DUCK) cv_text(74,81,&AF_S,"HOLD LFO  SOURCE",T_THEME);
-    if (type==CP_VIB) cv_text(74,81,&AF_S,"LFO + K4  RATE",T_THEME);
+    if (type==CP_VIB) cv_text(82,81,&AF_S,"LFO+K4",T_THEME);
     if ((type==CP_DETUNE || type==CP_UNISON) &&
         (TSEL->engine!=0 || TSEL->p[P_E0]==AW_SYNC || TSEL->p[P_E0]==AW_SUB))
         state="USE SAW";
@@ -258,7 +274,7 @@ static void mx_draw(const cp_track *p,const cp_op *o,const mx_src *s)
     cv_blit(0,90);
     cv_begin(240,50,T_BG);
     if (!mx_ui.depth && cp_hot()<0) {
-        cp_phrase(p,&p->row[cp.lane],s,at-(mx_ui.advanced && at),4);
+        cp_phrase(&p->row[cp.lane],s,at-(mx_ui.advanced && at),4);
         cv_text(8,27,&AF_S,"ENV  ALT",T_THEME);
         cv_text_r(232,27,&AF_S,"HOLD LFO  EDIT",T_MID,T_BG);
         cv_blit(0,190);

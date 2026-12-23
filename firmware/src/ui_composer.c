@@ -5,6 +5,8 @@
 
 enum { CP_CLOSED, CP_LIST, CP_NOTES, CP_RHYTHM, CP_CHAIN, CP_HARMONY, CP_MIX };
 static struct {
+    uint8_t timing;
+    uint32_t arp_t0, back_t0;
     uint8_t page, lane, slot, track, append, clear, overview, more;
     uint16_t cursor, preview_cell;
     uint16_t undo_cursor;
@@ -20,10 +22,13 @@ static mx_cursor mx_ui;
 static struct {
     uint32_t t0;
     uint16_t version,end;   /* exclusive, in top-level steps */
-    uint8_t count,mode,weight,drop;
+    uint8_t count,mode;
 } wrap;
 static struct { uint8_t held,used,kind; uint32_t start; } pin_edit;
-typedef struct { uint8_t depth, at[CP_DEPTH], append, mode, first; } cp_zoom;
+typedef struct {
+    uint8_t depth, at[CP_DEPTH], append, mode, first;
+    uint16_t lo,end;  /* Open rest interval [lo,end), in original source positions. */
+} cp_zoom;
 static cp_zoom zoom;
 /* FX and SCL each own a tap and a momentary hold. A hold never
  * changes the page underneath, including when started from Home. */
@@ -47,10 +52,12 @@ static void cp_remember(void)
 }
 static void cp_pick(int t, int l)
 {
+    cp.timing=0;
+    cp.arp_t0=cp.back_t0=0;
     wrap.t0=wrap.count=0;
     preview_req = 0;
     mx_ui.on=wave_hold=pin_edit.held=0;
-    zoom.depth=0;
+    zoom.depth=zoom.end=0;
     track_select(t);
     cp.drum_edit_t0 = 0;
     cp.track = t;
@@ -198,7 +205,34 @@ static void cp_limit_cursor(const cp_row *r)
         cp.append = 0;
     }
 }
-/* A blank page is a preview until a note or hit is entered. */
+#define ARP_VISIBLE 8   /* Screen width only. Drum pads and automatic bars still use CP_PAGE. */
+/* Keep the cursor and playback indices in the original row. Only the
+ * melodic overview skips runs. Even an all-rest group is a real step. */
+static int arp_rest(const cp_cell *c) { return !c->note && !c->group; }
+static int arp_start(const cp_cell *cells,int len,int pos)
+{
+    if (pos>=len || arp_rest(cells+pos))
+        while (pos>0 && arp_rest(cells+pos-1)) pos--;
+    return pos;
+}
+static int arp_next(const cp_cell *cells,int len,int pos)
+{
+    if (pos<len && !arp_rest(cells+pos)) return pos+1;
+    while (pos<len && arp_rest(cells+pos)) pos++;
+    return pos;
+}
+static int arp_move(const cp_cell *cells,int len,int pos,int delta)
+{
+    pos=arp_start(cells,len,pos);
+    for (;delta<0 && pos;delta++) pos=arp_start(cells,len,pos-1);
+    for (;delta>0 && pos<len;delta--) {
+        int next=arp_next(cells,len,pos);
+        /* Trailing silence and the append slot share one plus. */
+        if (next==len && (arp_rest(cells+pos) || len==CP_CAP)) break;
+        pos=next;
+    }
+    return pos;
+}
 static void cp_page_move(const cp_row *r, int direction)
 {
     int next = cp_base() + direction * CP_PAGE;
@@ -211,6 +245,7 @@ static void cp_page_move(const cp_row *r, int direction)
 static void cp_enter(cp_row *r, uint8_t note)
 {
     if (cp.append) {
+        if (zoom.end && cp.cursor+1>=zoom.end) { cp_notice("END OF REST"); return; }
         if (cp.cursor + 1 >= (int)CP_CAP) {
             cp_notice("TRACK FULL");
             return;
@@ -219,7 +254,7 @@ static void cp_enter(cp_row *r, uint8_t note)
     }
     if (cp.cursor >= r->len) cp_resize(r, cp.cursor + 1);
     cp_cell *c = &cp_work.cells[cp.cursor];
-    if (!note || c->group) *c = (cp_cell){0};
+    if (!note || c->group) *c = (cp_cell){.weight=c->weight};
     c->note = note;
     cp.append = 1;
 }
@@ -229,7 +264,7 @@ static void cp_drum_hit(cp_row *r, int pos, int toggle)
     if (pos >= r->len) cp_resize(r, (pos / CP_PAGE + 1) * CP_PAGE);
     cp.cursor = pos;
     cp_cell *c = &cp_work.cells[pos];
-    *c = (cp_cell){.note = toggle && c->note ? 0 : DRUM_LANE_NOTE[cp.lane] + 1};
+    *c = (cp_cell){.note = toggle && c->note ? 0 : DRUM_LANE_NOTE[cp.lane] + 1, .weight=c->weight};
 }
 static uint32_t cp_key(int j)
 {
@@ -237,10 +272,10 @@ static uint32_t cp_key(int j)
 }
 static void cp_adjust(cp_cell *c,int drum,int preset,const int *k)
 {
+    c->weight=clamp(c->weight+k[2],0,7);
     if (c->group) {
-        c->weight=clamp(c->weight+k[2],0,7);
         c->drop=clamp(c->drop-k[3],0,9);
-        if (preset || k[0] || k[1]) cp_notice(zoom.depth ? "LFO  OPEN GROUP" : "HOLD LFO  EDIT GROUP");
+        if (k[0] || k[1]) cp_notice("ARP  OPEN STEP");
         return;
     }
     if (k[0]) {
@@ -251,13 +286,13 @@ static void cp_adjust(cp_cell *c,int drum,int preset,const int *k)
         }
     }
     if (!c->note) return;
-    if (preset && !drum) {
-        if (!c->alt) c->alt = c->note;
+    /* Preserve edits to compact alternates in saved projects. New
+     * alternates use the step editor like all other groups. */
+    if (preset && c->alt) {
         cp_change(&c->alt, preset, 1, 128);
         if (c->alt == c->note) c->alt = 0;
     }
     c->repeat=clamp(c->repeat+k[1],0,7);
-    c->weight=clamp(c->weight+k[2],0,7);
     c->drop=clamp(c->drop-k[3],0,9);
 }
 static void cp_notes(cp_row *r, int drum, uint32_t keys, int sel, int preset, const int *k,
@@ -265,29 +300,43 @@ static void cp_notes(cp_row *r, int drum, uint32_t keys, int sel, int preset, co
 {
     int j;
     if (sel || del) cp.append = 0;
-    if (sel) {
-        int last = drum ? cp_pages(r) * CP_PAGE - 1 : r->len;
+    if (sel && !drum) {
+        cp.cursor=zoom.end ? clamp((int)cp.cursor+sel,zoom.lo,zoom.end-1) :
+                             arp_move(cp_work.cells,r->len,cp.cursor,sel);
+    } else if (sel) {
+        int last = cp_pages(r) * CP_PAGE - 1;
         if (cp_base() >= r->len && cp_base() > 0) last = cp_base() + CP_PAGE - 1;
         cp.cursor = clamp((int)cp.cursor + sel, 0, clamp(last, 0, CP_CAP - 1));
     }
     if (drum) {
-        if (preset) {
-            cp_resize(r, clamp((r->len ? r->len : CP_PAGE) + preset, 1, CP_CAP));
-            cp_limit_cursor(r);
-        }
         int base = cp_base();
         for (j = 0; j < 27; j++)
             if ((keys & (1u << j)) && !key_black(j))
                 cp_drum_hit(r, base + key_place(j), 1);
-        if ((del || rest) && cp.cursor < r->len) cp_work.cells[cp.cursor] = (cp_cell){0};
+        if (rest && cp.cursor < r->len) {
+            cp_cell *hit=&cp_work.cells[cp.cursor];
+            *hit=(cp_cell){.weight=hit->weight};
+        }
     } else {
-        if (del && r->len && cp.cursor <= r->len) {
+        /* In a gap, deleting restores silence without shifting a neighbour. */
+        if (del && zoom.end) {
+            cp_cell *c=cp_work.cells+cp.cursor;
+            *c=(cp_cell){.weight=c->weight};
+        } else if (del && r->len && cp.cursor <= r->len) {
             if (cp.cursor == r->len) cp.cursor--;
             for (j = cp.cursor; j + 1 < r->len; j++) cp_work.cells[j] = cp_work.cells[j + 1];
             r->len--;
             if (!r->len) cp_reset_row(r);
         }
-        if (rest) cp_enter(r, 0);
+        if (rest && !zoom.end && !cp.append && cp.cursor<r->len &&
+            arp_rest(cp_work.cells+cp.cursor)) {
+            /* REC on a selected gap extends the silence by one position. */
+            if (r->len==CP_CAP) { cp_notice("TRACK FULL"); return; }
+            int at=arp_next(cp_work.cells,r->len,cp.cursor);
+            for (int i=r->len;i>at;i--) cp_work.cells[i]=cp_work.cells[i-1];
+            cp_work.cells[at]=(cp_cell){0};
+            r->len++;
+        } else if (rest) cp_enter(r, 0);
         for (j = 0; j < 27; j++) {
             if (!(keys & (1u << j))) continue;
             uint32_t n = cp_key(j);
@@ -301,6 +350,35 @@ static void cp_notes(cp_row *r, int drum, uint32_t keys, int sel, int preset, co
     if (cp.cursor<r->len) cp_adjust(&cp_work.cells[cp.cursor],drum,preset,k);
 }
 #include "ui_substeps.c"
+
+/* Audition against the chord at this step's source onset. Each split
+ * subdivides just its parent's share. Other group modes share an onset. */
+static int cp_source_bar(const cp_row *r)
+{
+    int bars=cp_cycles(r);
+    if (bars==1 || cp.cursor>=r->len) return 0;
+    const cp_cell *cells=cp_work.cells;
+    int len=r->len,at=cp.cursor;
+    uint64_t start=0,width=bars,den=1;
+    for (int d=0;;d++) {
+        int before=0,total=0;
+        for (int i=0;i<len;i++) {
+            if (i==at) before=total;
+            total+=1+cells[i].weight;
+        }
+        start=start*total+width*before;
+        den*=total;
+        width*=1+cells[at].weight;
+        if (d>=zoom.depth || !cells[at].group) break;
+        const cp_group *g=&cp_work.groups.data[cells[at].group-1];
+        at=zoom.at[d];
+        if (at>=g->len) break;
+        cells=g->cells;
+        len=g->len;
+        if (g->mode!=CG_SPLIT) { cells+=at; at=0; len=1; }
+    }
+    return start/den;
+}
 static void cp_rhythm(cp_row *r, const int *k)
 {
     if (r->gen) {
@@ -388,7 +466,22 @@ static void cp_new_op(cp_op *o,int type)
         }
     }
 }
-static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle, int sel, int move, int drum)
+static void cp_move_fx(cp_row *r,int move)
+{
+    int n=cp_count(r);
+    if (cp.slot>=n) return;
+    int to = clamp(cp.slot + move, 0, n-1);
+    cp_move_pins(cp.slot,to);
+    cp_op pick = r->ops[cp.slot];
+    int step = to > cp.slot ? 1 : -1;
+    while (cp.slot != to) {
+        r->ops[cp.slot] = r->ops[cp.slot + step];
+        cp.slot += step;
+    }
+    r->ops[to] = pick;
+}
+
+static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle, int sel, int drum)
 {
     int n = cp_count(r);
     cp_change(&cp.slot, sel, 0, n && (cp.overview || n == CP_OPS) ? n-1 : n);
@@ -407,17 +500,6 @@ static void cp_chain(cp_row *r, const int *k, uint32_t keys, int del, int toggle
         r->ops[--n] = (cp_op){0,0,1,1,0,0};
         if (cp.slot && cp.slot == n) cp.slot--;
         return;
-    }
-    if (move && cp.slot < n) {
-        int to = clamp(cp.slot + move, 0, n-1);
-        cp_move_pins(cp.slot,to);
-        cp_op pick = r->ops[cp.slot];
-        int step = to > cp.slot ? 1 : -1;
-        while (cp.slot != to) {
-            r->ops[cp.slot] = r->ops[cp.slot + step];
-            cp.slot += step;
-        }
-        r->ops[to] = pick;
     }
     cp_op *o = &r->ops[cp.slot];
     if (k[0]) {
@@ -459,6 +541,7 @@ static void cp_leave(void)
     preview_req = 0;
     memset(&nav,0,sizeof nav);
     cp.drum_edit_t0 = cp.clear = 0;
+    cp.arp_t0=cp.back_t0=zoom.depth=zoom.end=0;
     cp.page = kb_lock = perf_solo = drum_solo_mask = 0;
     layer_masks();
     go_home();
@@ -541,11 +624,31 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
 {
     int k[4], i, sel, algo, preset;
     int arp=!!CP_PRESS(B_ARP), seq=!!CP_PRESS(B_SEQ), fx=0, scl=0;
-    if (CP_PRESS(B_HOME) || !layer_allowed()) {
+    /* Resolve a nested HOME gesture before the global Home handler.
+     * A hold exits once and consumes the release on the performance page. */
+    int leave=!!CP_PRESS(B_HOME);
+    if (cp.page==CP_NOTES && (zoom.depth || zoom.end) && (leave || cp.back_t0)) {
+        int event=btn_hold(&cp.back_t0,B_HOME,now,1);
+        if (event==BT_NONE) return 1;
+        if (event==BT_TAP) {
+            cp_track *p=cp_get(song.sel);
+            if (p->version!=cp_zoom_version) zoom.depth=zoom.end=0;
+            else if (zoom.depth) cp_zoom_out(p,&p->row[cp.lane]);
+            else {
+                const cp_row *r=&p->row[cp.lane];
+                cp.cursor=arp_start(p->cells+r->start,r->len,cp.cursor);
+                cp.append=zoom.end=0;
+            }
+            cp.touch=cp.notice[0]=cp.preview_cell=preview_req=0;
+            return 1;
+        }
+        leave=1;
+    }
+    if (leave || !layer_allowed()) {
         if (nav.held) cp_solo(0);
         memset(&nav,0,sizeof nav);
         if (!cp.page) return 0;
-        if (CP_PRESS(B_HOME)) ui.home_t0=2u;
+        if (leave) ui.home_t0=2u;
         cp_leave();
         return 1;
     }
@@ -572,8 +675,10 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
                     if (k[i]) nav.held=1;
                 }
             }
-            if (now-nav.since >= (uint32_t)HOLD_MS[settings_hold%4u]*1000u*FM1_TICKS_PER_US)
-                nav.held=1;
+            if (now-nav.since >= (uint32_t)HOLD_MS[settings_hold%4u]*1000u*FM1_TICKS_PER_US) {
+                if (!follow && cp.page==CP_CHAIN) nav.used=1;
+                else nav.held=1;
+            }
             if (nav.held && follow) {
                 int move=panel_enc(EN_ALGO)+k[0];
                 if (move) {
@@ -658,29 +763,30 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             int clock=!!CP_PRESS(B_OCTUP)-!!CP_PRESS(B_OCTDN);
             if (clock) song.g[G_CLOCK]=clamp(song.g[G_CLOCK]+clock,0,GP[G_CLOCK].max);
             if (sel && !song.g[G_CLOCK]) cp_tempo(sel);
-            for (i=0;i<4;i++) if (k[i]) {
-                /* K1 follows ALGO. Later knobs stop at the right edge. */
-                int t=song.sel+i;
-                if (t>=NTRK) continue;
-                int level=trk[t].p[P_LEVEL]+accel(EN_K1+i,k[i],TP[P_LEVEL].max);
-                trk[t].p[P_LEVEL]=clamp(level,0,TP[P_LEVEL].max);
-                cp.touch=t+1;
+            if (preset) {
+                int level=TSEL->p[P_LEVEL]+preset;
+                TSEL->p[P_LEVEL]=clamp(level,0,TP[P_LEVEL].max);
+                cp.touch=song.sel+1;
                 cp.touch_at=fm1_ms;
             }
+            for (i=0;i<4;i++)
+                if (k[i] && cp_get(song.sel)->pins.key[i]) cp_home_turn(i,k[i]);
             kb_lock=1;
             return 1;
         }
         nav.back=0;
         mx_ui.on=0;
     }
-    if (arp || seq || fx || scl || save==BT_HOLD) wrap.t0=wrap.count=0;
-    if (arp && cp.page==CP_NOTES && zoom.depth) {
-        cp_track *p=cp_get(song.sel);
-        if (p->version==cp_zoom_version) cp_zoom_out(p,&p->row[cp.lane]);
-        else zoom.depth=0;
-        cp.notice[0]=cp.touch=0;
-        return 1;
+    /* Tap to descend. The instrument list is available only by holding
+     * ARP at the top level, so a held key cannot also open a step. */
+    int detail=0;
+    if (cp.page!=CP_NOTES || seq || fx || scl || save==BT_HOLD) cp.arp_t0=0;
+    else if (arp || cp.arp_t0) {
+        int gesture=btn_hold(&cp.arp_t0,B_ARP,now,!zoom.depth && !zoom.end);
+        detail=gesture==BT_TAP;
+        arp=gesture==BT_HOLD;
     }
+    if (arp || seq || fx || scl || save==BT_HOLD) wrap.t0=wrap.count=0;
     if (fx && mx_ui.on) {
         mx_ui.advanced=0;
         if (mx_ui.depth) mx_ui.depth--;
@@ -689,10 +795,11 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     if (arp || seq || fx || scl) {
-        int again=fx && cp.page==CP_CHAIN;
+        if ((fx && cp.page==CP_CHAIN) || (seq && cp.page==CP_RHYTHM)) return 1;
+        cp.timing=0;
         mx_ui.on=wave_hold=pin_edit.held=0;
-        zoom.depth=cp.more=0;
-        cp.overview=again && !cp.overview;
+        zoom.depth=zoom.end=cp.more=0;
+        cp.overview=0;
         if (arp) cp.page=cp.page==CP_NOTES ? CP_LIST : CP_NOTES;
         else if (seq) cp.page=CP_RHYTHM;
         else if (fx) cp.page=CP_CHAIN;
@@ -713,7 +820,6 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         return 1;
     }
     if (cp.page == CP_LIST) {
-        if (sel) cp_scroll(sel);
         if (k[0]) {
             if (spt_active(song.sel)) cp_notice("ENGINE LOCKED BY PATTERN");
             else {
@@ -746,26 +852,23 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         }
     }
     cp_row *r = &p->row[cp.lane];
-    if (p->version!=cp_zoom_version) zoom.depth=0;
+    if (p->version!=cp_zoom_version) zoom.depth=zoom.end=0;
     if (p->version != cp.undo_version) cp.can_undo = 0;
     const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
     if (!mod || mod->shape!=MX_PAT || save==BT_HOLD) mx_ui.on=0;
     if (nav.held) cp_solo(1);
     if (wrap.version!=p->version) wrap.count=0;
-    if (save!=BT_HOLD &&
-        ((cp.page==CP_NOTES && !zoom.depth) || (mx_ui.on && !mx_ui.depth))) {
-        int action=cp_wrap_input(p,r,mx_ui.on ? mod : 0,pressed,notes,now,k);
+    if (save!=BT_HOLD && mx_ui.on && !mx_ui.depth) {
+        int action=mx_wrap_input(p,mod,pressed,notes,now,k);
         if (action==1) return 1;
-        if (action==2) pressed |= 1u << panel.btn[B_LFO];  /* detail editor */
+        if (action==2) pressed |= 1u << panel.btn[B_LFO];
     } else wrap.t0=0;
-    /* A drum tap deletes one hit on release. Holding must leave that hit
-     * intact until the player explicitly confirms the lane clear. */
+    /* REC clears a hit. Only a hold on EDIT requests a lane clear. */
     int clear_lane = 0;
     if (cp.page == CP_NOTES && p->drum && !zoom.depth &&
         (CP_PRESS(B_EDIT) || cp.drum_edit_t0)) {
         uint32_t edit = btn_hold(&cp.drum_edit_t0,B_EDIT,now,1);
         pressed &= ~(1u << panel.btn[B_EDIT]);
-        if (edit == BT_TAP) pressed |= 1u << panel.btn[B_EDIT];
         clear_lane = edit == BT_HOLD;
     } else cp.drum_edit_t0 = 0;
     if (clear_lane || (cp.page == CP_LIST && CP_PRESS(B_EDIT))) {
@@ -795,9 +898,36 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         }
         return 1;
     }
+    if (cp.page==CP_RHYTHM) {
+        /* PRESETS selects the view, or the parameter while assigning. */
+        sel=0;
+        if (r->gen!=GEN_STRUCT) notes=0;
+    }
+    if (cp.page==CP_RHYTHM && !pin_edit.held && save!=BT_HOLD && !CP_PRESS(B_EDIT)) {
+        if (preset) {
+            cp.timing=preset>0;
+            cp.notice[0]=0;
+            return 1;
+        }
+        if (CP_PRESS(B_OCTDN) || CP_PRESS(B_OCTUP)) cp.timing=0;
+        if (cp.timing) {
+            if (!k[0] && !k[1]) return 1;
+            uint16_t old=cp.cursor;
+            uint8_t append=cp.append;
+            cp_copy_row(&cp_work,p,cp.lane);
+            if (k[0] && (r->len || k[0]>0)) {
+                cp_resize(&cp_work.row,clamp((int)r->len+k[0],1,CP_CAP));
+                cp_limit_cursor(&cp_work.row);
+            }
+            if (cp_work.row.len) cp_change(&cp_work.row.cycles,k[1],0,255);
+            if (!cp_commit(p,old,append,cp.lane,cp.slot)) { cp.cursor=old; cp.append=append; }
+            return 1;
+        }
+    }
     int remove_fx=0;
     if (cp.page==CP_CHAIN || cp.page==CP_RHYTHM) {
         if (CP_PRESS(B_EDIT)) {
+            cp.timing=0;
             pin_edit.held=1;
             pin_edit.used=0;
             pin_edit.start=fm1_ms;
@@ -805,13 +935,29 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
                 r->ops[cp.slot].type==CP_REV ? PIN_ON : PIN_AMOUNT;
             cp.notice[0]=0;
         }
+        /* PRESETS changes the view. Moving a slot is an explicit edit. */
+        if (cp.page==CP_CHAIN && preset) {
+            if (pin_edit.held) {
+                int old=cp.slot;
+                pin_edit.used=1;
+                cp_copy_row(&cp_work,p,cp.lane);
+                cp_move_fx(&cp_work.row,preset);
+                if (!cp_commit(p,cp.cursor,cp.append,cp.lane,cp.slot)) cp.slot=old;
+                else cp_notice("FX MOVED");
+            } else {
+                cp.overview=preset>0 && cp_count(r);
+                cp.more=cp.notice[0]=0;
+            }
+            return 1;
+        }
         if (pin_edit.held) {
-            if ((fm1_in.buttons & (1u<<panel.btn[B_EDIT])) || sel || k[0] || k[1] || k[2] || k[3]) {
-                cp_assign(p,k,sel);
+            int parameter=cp.page==CP_RHYTHM ? preset : sel;
+            if (CP_DOWN(B_EDIT) || parameter || k[0] || k[1] || k[2] || k[3]) {
+                cp_assign(p,k,parameter);
                 return 1;
             }
             pin_edit.held=0;
-            remove_fx=!pin_edit.used && fm1_ms-pin_edit.start<450;
+            remove_fx=cp.page==CP_CHAIN && !pin_edit.used && fm1_ms-pin_edit.start<450;
         }
     } else pin_edit.held=0;
     /* ADD has a signed base and an independent pattern of offsets. */
@@ -854,15 +1000,21 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     if (cp.page != CP_CHAIN || !cp_count(r) || notes || k[0] || k[1] || k[2] || k[3]) cp.overview = 0;
     else if (cp.overview && cp.slot>=cp_count(r)) cp.slot=cp_count(r)-1;
     if (cp.page == CP_LIST && save != BT_HOLD) return 1;
-    if (cp.page==CP_NOTES && !zoom.depth && CP_PRESS(B_LFO)) {
+    if (detail) {
         cp.notice[0]=cp.touch=0;
         cp_zoom_version=p->version;
-        cp_zoom_in(cp.cursor<r->len ? p->cells+r->start+cp.cursor : 0,&p->groups);
+        const cp_cell *cells=p->cells+r->start;
+        if (!p->drum && !zoom.depth && cp.cursor<r->len && arp_rest(cells+cp.cursor)) {
+            if (!zoom.end) {
+                cp.cursor=zoom.lo=arp_start(cells,r->len,cp.cursor);
+                zoom.end=arp_next(cells,r->len,cp.cursor);
+                cp.append=0;
+            }
+        } else cp_zoom_in(p,r);
         return 1;
     }
     if (!wave_tap && !remove_fx && save != BT_HOLD && !notes && !sel && !preset && !k[0] && !k[1] && !k[2] && !k[3] &&
-        !(zoom.depth && (CP_PRESS(B_LFO) || CP_PRESS(B_ENV))) &&
-        !(cp.page==CP_RHYTHM && (CP_PRESS(B_ENV) || CP_PRESS(B_LFO))) &&
+        !(cp.page==CP_RHYTHM && r->gen==GEN_STRUCT && CP_PRESS(B_LFO)) &&
         !(cp.page == CP_CHAIN && CP_PRESS(B_LFO)) && !CP_PRESS(B_REC) && !CP_PRESS(B_EDIT) && !CP_PRESS(B_OCTDN) && !CP_PRESS(B_OCTUP)) return 1;
     cp_zoom before=zoom;
     uint16_t cursor = cp.cursor;
@@ -871,7 +1023,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
     r = &cp_work.row;
     if (save == BT_HOLD) {
         if (cp.can_undo) {
-            zoom.depth=0;
+            zoom.depth=zoom.end=0;
             sp_error err;
             if (spt_try_load(song.sel,cp_undo,str_len(cp_undo),&err,1)) {
                 cp_notice(err.msg);
@@ -892,27 +1044,22 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         } else cp_notice("NO EDIT TO UNDO");
     } else if (cp.page == CP_NOTES) {
         int dir = !!CP_PRESS(B_OCTUP) - !!CP_PRESS(B_OCTDN);
-        if (dir && !zoom.depth)
-            cp_page_move(r, dir);
+        if (dir && p->drum && !zoom.depth) cp_page_move(r,dir);
+        else sel+=dir*ARP_VISIBLE;
         if (zoom.depth)
-            cp_sub_edit(r,p->drum,notes,sel,preset,k,CP_PRESS(B_REC),CP_PRESS(B_EDIT),CP_PRESS(B_LFO),CP_PRESS(B_ENV));
+            cp_sub_edit(r,p->drum,notes,sel,preset,k,CP_PRESS(B_REC),CP_PRESS(B_EDIT));
         else cp_notes(r, p->drum, notes, sel, preset, k, CP_PRESS(B_REC), CP_PRESS(B_EDIT));
     } else if (cp.page == CP_RHYTHM) {
-        if (preset && (r->len || preset > 0)) {
-            cp_resize(r, clamp(r->len + preset, 1, CP_CAP));
-            cp_limit_cursor(r);
-        }
-        if (p->drum && !r->len && (k[0] > 0 || CP_PRESS(B_ENV))) {
+        int mode=!!CP_PRESS(B_OCTUP)-!!CP_PRESS(B_OCTDN);
+        if (p->drum && !r->len && (k[0] > 0 || mode)) {
             /* Generate directly from a single sustained drum hit. */
             cp_resize(r, 1);
             cp_work.cells[0].note = DRUM_LANE_NOTE[cp.lane] + 1;
         }
         if (r->len) {
-            cp_change(&r->cycles, sel, 0, 255);
             if (CP_PRESS(B_LFO) && r->gen==GEN_STRUCT) r->gate_off^=1;
-            else if (CP_PRESS(B_ENV) || CP_PRESS(B_LFO)) {
-                if (CP_PRESS(B_LFO)) r->gen=GEN_STRUCT;
-                else do { r->gen=(r->gen+1)%GEN_COUNT; } while (!gen_allowed(r->gen,p->drum));
+            else if (mode) {
+                do { r->gen=(r->gen+mode+GEN_COUNT)%GEN_COUNT; } while (!gen_allowed(r->gen,p->drum));
                 memcpy(r->knob,gen_start[r->gen],4);
                 r->mask=r->gen==GEN_STRUCT ? gen_masks[0] : 0;
                 r->gate_off=cp.touch=0;
@@ -948,7 +1095,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
                     cp_change(&o->release,k[3],0,7);
                 } else mx_turn(o,k);
             }
-        } else cp_chain(r, k, notes, remove_fx, CP_PRESS(B_REC), sel, preset, p->drum);
+        } else cp_chain(r, k, notes, remove_fx, CP_PRESS(B_REC), sel, p->drum);
         if (notes) cp.more = 0;
         cp_op *o = &r->ops[cp.slot];
         if (wave_tap && cp_motion(o->type)) {
@@ -976,7 +1123,7 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             uint8_t note = c ? (preset && c->alt ? c->alt : c->note) : 0;
             cp.preview_cell = cp.cursor + 1;
             if (mode && note && !cp_muted(song.sel,cp.lane)) {
-                int bar=(int)cp.cursor*cp_cycles(r)/r->len;
+                int bar=cp_source_bar(r);
                 hm_audition(hm_at(bar),mode,note-61);
             } else preview_req = note && !cp_muted(song.sel, cp.lane) ? (song.sel << 8) | note : 0;
         }
@@ -1229,23 +1376,19 @@ static void cp_stack_keys(int drum)
 
 static void cp_assign_view(const cp_track *p)
 {
-    int rib=p->row[0].gen==GEN_RIB;
-    int key=rib ? 0 : cp_pin_target(p);
+    int key=cp_pin_target(p);
     cv_begin(240,118,T_BG);
     cp_head(p,"HOME KNOBS");
-    if (rib) {
-        cv_text(8,38,&AF_M,"RIB USES HOME",T_THEME);
-        cv_text(8,66,&AF_S,"LEAVE RIB TO RESTORE PINS",T_TEXT);
-    } else {
-        cv_text(8,38,&AF_S,key>0 && cp.page==CP_CHAIN ? cp_pin_label(p,key) : "SELECT",T_THEME);
-        cv_text_r(232,37,&AF_M,key<0 ? "EMPTY" : pin_edit.kind>=PIN_HITS ? cp_pin_label(p,key) : pin_names[pin_edit.kind],T_ACCENT,T_BG);
-        cv_text(8,66,&AF_S,"SELECT  PARAMETER",T_MID);
-        cv_free_text(8,90,&AF_S,*cp_message() ? cp_message() : "TURN A HOME KNOB",T_TEXT,T_BG,224);
-    }
+    int seq=cp.page==CP_RHYTHM;
+    const char *target=seq ? gen_names[p->row[cp.lane].gen] : key>0 ? cp_pin_label(p,key) : "SELECT";
+    cv_text(8,38,&AF_S,target,T_THEME);
+    cv_text_r(232,37,&AF_M,key<0 ? "EMPTY" : pin_edit.kind>=PIN_HITS ? cp_pin_label(p,key) : pin_names[pin_edit.kind],T_ACCENT,T_BG);
+    cv_text(8,66,&AF_S,seq ? "PRESETS  PARAMETER" : "SELECT  PARAMETER",T_MID);
+    cv_free_text(8,90,&AF_S,*cp_message() ? cp_message() : "TURN A HOME KNOB",T_TEXT,T_BG,224);
     cv_blit(0,0);
     cv_begin(240,122,T_BG);
     for (int i=0;i<4;i++) {
-        int n=cp_home_key(p,i),x=7+i%2*116,y=2+i/2*58;
+        int n=p->pins.key[i],x=7+i%2*116,y=2+i/2*58;
         uint16_t bg=n && n==key ? T_THEME : T_SURF;
         char b[]="K1";
         b[1]+=i;
@@ -1272,148 +1415,56 @@ static void cp_clear_prompt(const cp_track *p)
     cv_blit(0,y);
 }
 
+#include "ui_arp.c"
 static void cp_notes_view(cp_track *p, const cp_row *r)
 {
     const cp_cell empty = {0};
     cp_cell *cells=p->cells+r->start;
     int cursor=cp.cursor,len=r->len;
-    if (zoom.depth && p->version!=cp_zoom_version) zoom.depth=0;
+    if (p->version!=cp_zoom_version) zoom.depth=zoom.end=0;
     if (zoom.depth) {
         cp_cell *parent=cursor<len ? cp_parent(cells+cursor,&p->groups) : 0;
         cp_group *g=parent && parent->group ? &p->groups.data[parent->group-1] : 0;
         cells=g ? g->cells : parent;
-        len=g ? g->len : parent && (parent->note || zoom.first);
+        len=g ? g->len : parent && zoom.first;
         cursor=zoom.at[zoom.depth-1];
     }
     const cp_cell *c = cursor < len ? cells+cursor : &empty;
-    int drum = p->drum, base = zoom.depth ? 0 : cp_base(), hot = cp_hot();
-    int mode=hm_mode(song.sel);
-    const char *names[] = {drum ? "HIT" : !mode ? "NOTE" : mode==HM_ROOT ? "SEMI" :
-                           mode>=HM_FULL ? "INVERT" : "DEGREE","REPEAT","WEIGHT","CHANCE"};
-    int values[] = {c->note,1+c->repeat,1+c->weight,100-10*c->drop};
-    char b[24], note[12] = "-";
-    if (c->note) hm_note_label(note,c->note-1);
-    cv_begin(240,94,T_BG);
-    cp_head(p,zoom.depth ? cp_modes[zoom.mode] : drum ? "DRUMS" : mode ? hm_modes[mode] : "NOTES");
-    const char *msg = cp_message();
-    if (*msg) cv_free_text(8,35,&AF_S,msg,T_ACCENT,T_BG,224);
-    else if (zoom.depth) {
-        str_cpy(b,"STEP  ",sizeof b);
-        fmt_int(b+6,cp.cursor+1);
-        cv_text(8,35,&AF_S,b,T_THEME);
-        cp_ratio(b,zoom.depth,CP_DEPTH);
-        cv_text_in(85,35,70,&AF_S,b,T_MID,T_BG);
-        cv_text_r(232,35,&AF_S,"ARP BACK",T_THEME,T_BG);
-    }
-    else if (!len) cv_text(8,35,&AF_S,drum ? "BLACK 1-8  DRUM    WHITE  HIT" :
-                                  mode ? "C4 = 0    REC  REST    SEQ  RHYTHM" :
-                                  "PLAY A KEY    REC  REST    SEQ  RHYTHM",T_THEME);
-    else {
-        str_cpy(b,"PAGE  ",sizeof b);
-        cp_ratio(b+6,base/16+1,cp_pages(r)+(base && base >= len));
-        cv_text(8,35,&AF_S,b,T_THEME);
-        fmt_int(b,cp_cycles(r));
-        str_cpy(b+str_len(b),cp_cycles(r)==1 ? " BAR" : " BARS",6);
-        cv_text_in(85,35,70,&AF_S,b,T_MID,T_BG);
-        cv_text_r(232,35,&AF_S,drum ? "HOLD EDIT" : "LFO GROUP",T_THEME,T_BG);
-    }
-    cv_text(8,58,&AF_S,hot >= 0 ? names[hot] :
-            zoom.depth ? "SUBSTEP" : cursor >= len ? "NEW STEP" : "STEP",T_MID);
-    cp_ratio(b,cursor+1,len);
-    cv_text(8,73,&AF_M,cursor < len ? b : "+",T_TEXT);
-    const char *focus = note;
-    if (c->group && hot!=2 && hot!=3) {
-        const cp_group *g=&p->groups.data[c->group-1];
-        fmt_int(b,g->len);
-        static const char *const suffix[]={" SUB"," ALT"," RND"," MIX"};
-        str_cpy(b+str_len(b),suffix[g->mode],6);
-        focus=b;
-    } else if (hot > 0 && c->note) {
-        fmt_int(b,values[hot]);
-        focus = b;
-        if (hot == 3) cv_text_r(232,68,&AF_S,"%",T_MID,T_BG);
-    } else if (drum) focus = c->note ? "HIT" : "-";
-    else if (c->alt) {
-        hm_note_label(b,c->alt-1);
-        cv_text(108,66,&AF_S,b,T_MID);
-    }
-    cv_text_r(hot == 3 && c->note ? 210 : 232,54,&AF_L,focus,T_ACCENT,T_BG);
-    cv_blit(0,0);
+    arp_roll(p,r,cells,len,cursor,c);
+}
 
-    cv_begin(240,96,T_BG);
-    if (zoom.depth) {
-        cv_text(8,3,&AF_S,zoom.depth==CP_DEPTH ? "REC REST" : "LFO DEEPER",T_THEME);
-        str_cpy(b,"ENV  ",sizeof b);
-        str_cpy(b+5,cp_modes[(zoom.mode+1)%4],sizeof b-5);
-        cv_text_r(232,3,&AF_S,b,T_THEME,T_BG);
-        for (int i=0;i<len;i++) {
-            int w=224/len;
-            cv_rect(8+i*w,24,w-2,11,cursor==i ? T_ACCENT : cells[i].note ? T_THEME : T_SURF);
-        }
-    } else if (drum) cp_kit_strip(p,56);
-    int low = 128, high = 1;
-    for (int j = base; j < base+16 && j < len; j++) {
-        int n = cells[j].note;
-        if (n && n < low) low = n;
-        if (n > high) high = n;
+/* One tile per written position through 32. Repeat, weight and the
+ * generator affect playback, never the number of cells in this map. */
+static void cp_phrase_map(const cp_track *p,const cp_row *r,int lane,int y)
+{
+    int len=r->len, rows=len>16 ? 2 : 1, bins=clamp(len,1,32);
+    int cols=rows==2 ? 16 : bins, h=54/rows;
+    int current=cp.page==CP_RHYTHM && r->gen!=GEN_RIB ? cp_sounding(p).cell-1 : -1;
+    for (int i=0;i<bins;i++) {
+        int col=i%cols,x=8+224*col/cols,w=224*(col+1)/cols-(x-8)-2;
+        int top=y+(i/cols)*h, on=0, a=i*len/bins, b=(i+1)*len/bins;
+        for (int j=a;j<b;j++) on|=!arp_rest(p->cells+r->start+j);
+        int live=current>=a && current<b;
+        uint16_t ink=live ? T_ACCENT : cp_muted(song.sel,lane) ? T_DIM : T_THEME;
+        cv_rect(x,top,w,h-3,col%4 ? T_SURF : T_GRID);
+        if (on) cv_rect(x+1,top+4,w-2,h-11,ink);
+        else cv_rect(x+w/2-2,top+h/2-2,4,2,T_DIM);
+        if (live) cv_rect(x,top+h-3,w,2,T_ACCENT);
     }
-    int center = (low+high)/2, range = high-low < 16 ? 16 : high-low;
-
-    for (int i = 0; i < 16; i++) {
-        int pos = base+i, sel = cursor == pos;
-        const cp_cell *step = pos < len ? cells+pos : &empty;
-        if (!drum && !zoom.depth) {
-            /* Pitch on the vertical axis, one column per source step. */
-            int x = 8+i*14;
-            cv_rect(x,0,14,39,sel ? T_TINT : T_SURF);
-            cv_rect(x,0,1,39,i%4 ? T_GRID : T_LANE);
-            if (step->note) {
-                int y = 18-clamp(((int)step->note-center)*32/range,-16,16);
-                cv_rect(x+2,y,10,4,sel ? T_ACCENT : T_THEME);
-                if (step->alt)
-                    cv_rect(x+2,18-clamp(((int)step->alt-center)*32/range,-16,16),10,2,T_MID);
-            }
-        }
-        int x = 5+i%8*29, y = (drum && !zoom.depth ? 0 : 42)+i/8*27;
-        uint16_t bg = sel ? T_THEME : step->note ? T_TINT : T_SURF;
-        uint16_t fg = sel ? T_INK : step->note ? T_TEXT : T_DIM;
-        cv_rrect(x,y,27,25,4,bg,T_BG);
-        if (step->group) {
-            const cp_group *g=&p->groups.data[step->group-1];
-            b[0]="/AR+"[g->mode];
-            fmt_int(b+1,g->len);
-        }
-        else if (!step->note) str_cpy(b,pos < len ? "-" : drum ? "." : pos == len || sel ? "+" : "",sizeof b);
-        else if (drum && zoom.depth) str_cpy(b,"X",2);
-        else if (drum) fmt_int(b,pos+1);
-        else hm_note_label(b,step->note-1);
-        cv_text_in(x,y+4,27,&AF_S,b,fg,bg);
-        if (step->alt || step->repeat || step->weight || step->drop)
-            cv_rect(x+9,y+20,9,2,sel ? T_INK : T_ACCENT);
+}
+static void cp_phrase_info(const cp_track *p,const cp_row *r,int x,int y,int w)
+{
+    char b[24];
+    if (r->gen==GEN_RIB) {
+        str_cpy(b,"ARP ",5);
+        fmt_int(b+4,r->len);
+    } else {
+        int rests=0;
+        for (int i=0;i<r->len;i++) rests+=arp_rest(p->cells+r->start+i);
+        fmt_int(b,rests);
+        str_cpy(b+str_len(b),rests==1 ? " REST" : " RESTS",7);
     }
-    cv_blit(0,94);
-    if (cp.clear) { cp_clear_prompt(p); return; }
-    cv_begin(240,50,T_BG);
-    if (zoom.depth && c->group && hot<0) {
-        char label[CP_LABEL];
-        cp_group_label(label,0,p,c);
-        cv_text(8,4,&AF_S,cp_modes[p->groups.data[c->group-1].mode],T_THEME);
-        cv_free_text(8,23,&AF_M,label,T_TEXT,T_BG,224);
-        cv_blit(0,190);
-        return;
-    }
-    if (!zoom.depth && len && hot<0) {
-        cp_phrase(p,r,0,cursor,4);
-        cv_text(8,27,&AF_S,"ENV  ALT",T_THEME);
-        cv_text_r(232,27,&AF_S,c->group ? "HOLD LFO  EDIT" : "LFO  GROUP",T_MID,T_BG);
-        cv_blit(0,190);
-        return;
-    }
-    fmt_int(b,values[3]);
-    str_cpy(b+str_len(b),"%",2);
-    for (int i = 0; i < 4; i++)
-        cp_knob(i,names[i],(c->group ? i<2 : !c->note) ? "-" : !i ? drum ? "ON" : note : i == 3 ? b : 0,values[i]);
-    cv_blit(0,190);
+    cv_text_in(x,y,w,&AF_S,b,T_THEME,T_BG);
 }
 
 static void cp_rhythm_view(const cp_track *p, const cp_row *r)
@@ -1431,11 +1482,11 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
     int current = song.playing && hits ? (int)((ph % (period*3584))*steps / (period*3584)) : -1;
     char b[24];
     cv_begin(240,68,T_BG);
-    cp_head(p,r->gen ? gen_names[r->gen] : "RHYTHM");
+    cp_head(p,cp.timing ? "SEQ TIMING" : gen_names[r->gen]);
     const char *msg = cp_message();
     if (*msg) cv_free_text(8,37,&AF_S,msg,T_ACCENT,T_BG,224);
     else {
-        str_cpy(b,"LEN  ",sizeof b);
+        str_cpy(b,"ARP  ",sizeof b);
         fmt_int(b+5,r->len);
         cv_text(8,36,&AF_S,b,T_TEXT);
         str_cpy(b,r->cycles ? "BARS  " : "AUTO  ",sizeof b);
@@ -1447,7 +1498,17 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
         cv_rect(8+14*i,58,12,4,song.playing && i == (int)(spt_win&15) ? T_ACCENT : i%4 ? T_LINE : T_DIM);
     cv_blit(0,0);
     cv_begin(240,122,T_BG);
-    if (r->gen==GEN_STRUCT) {
+    if (cp.timing) {
+        cv_text(8,4,&AF_S,"ARP POSITIONS",T_TEXT);
+        if (r->gen==GEN_RIB) {
+            str_cpy(b,"RIB ",5);
+            fmt_int(b+4,gen_steps(r));
+            cv_text_r(232,4,&AF_S,b,T_ACCENT,T_BG);
+        } else cp_phrase_info(p,r,148,4,84);
+        cp_phrase_map(p,r,cp.lane,31);
+        cv_text(8,94,&AF_S,"K1  RESIZE",T_MID);
+        cv_text_r(232,94,&AF_S,"K2  DURATION",T_THEME,T_BG);
+    } else if (r->gen==GEN_STRUCT) {
         cv_text(8,4,&AF_S,"WHITE KEYS  TOGGLE",T_TEXT);
         cv_text_r(232,4,&AF_S,r->gate_off ? "BYPASS" : "ON",T_ACCENT,T_BG);
         for (int i=0;i<16;i++) {
@@ -1471,13 +1532,13 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
                     i == current ? T_ACCENT : on ? T_THEME : T_DIM);
         }
         cv_rect(60,58,4,4,T_THEME);
-        cv_text(130,12,&AF_S,"ENV  MODE",T_MID);
+        cv_text(130,12,&AF_S,"OCT +/-  MODE",T_MID);
         fmt_int(b,hits);
         cv_text(130,29,&AF_L,hits ? b : "OFF",T_ACCENT);
         fmt_int(b,steps);
-        str_cpy(b+str_len(b)," STEPS",7);
+        str_cpy(b+str_len(b),r->gen ? " STEPS" : " DIVS",7);
         cv_text(130,65,&AF_M,b,T_TEXT);
-        cv_text(130,90,&AF_S,r->gen==GEN_RIB ? "HOME  K1-4" : r->gen ? "REC  PRINT" : "LFO  STRUCT",T_THEME);
+        cv_text(130,90,&AF_S,"PRESETS  >",T_THEME);
     } else {
         int rows = (steps+31)/32, cols = (steps+rows-1)/rows;
         int w = 224/cols, h = 108/rows;
@@ -1490,13 +1551,16 @@ static void cp_rhythm_view(const cp_track *p, const cp_row *r)
     }
     cv_blit(0,68);
     cv_begin(240,50,T_BG);
-    if (r->gen) {
+    if (cp.timing) {
+        cp_knob(0,"ARP LEN",0,r->len);
+        cp_knob(1,"BARS",r->cycles ? 0 : "AUTO",r->cycles);
+    } else if (r->gen) {
         for (int k=0;k<4;k++) cp_knob(k,gen_labels[r->gen][k],gen_label(r,k),gen_value(r,k,r->knob[k]));
     } else {
-    cp_knob(0,"HITS",hits ? 0 : "OFF",hits);
-    cp_knob(1,"DIVS",0,steps);
-    cp_knob(2,"ROTATE",0,r->rot);
-    cp_knob(3,"RATE",cp_rates[r->rate],0);
+        cp_knob(0,"HITS",hits ? 0 : "OFF",hits);
+        cp_knob(1,"DIVS",0,steps);
+        cp_knob(2,"ROTATE",0,r->rot);
+        cp_knob(3,"RATE",cp_rates[r->rate],0);
     }
     cv_blit(0,190);
 }
@@ -1538,8 +1602,8 @@ static void cp_browser(const cp_track *p, const cp_row *r)
                     cp.overview ? "SELECT  FX    OCT-/+  ROW" :
                     !r->len ? "ARP  ENTER NOTES FIRST" : p->drum ? "TAP A WHITE KEY TO ADD" :
                     "B1 ADD  B2 UNI  B3 VIB  B4 PITCH";
-    const char *z = list ? p->drum ? "EDIT  CLEAR KIT    REC  MUTE" : "SELECT  ROW   REC  MUTE   FX  SOLO" :
-                    cp.overview ? "FX  DETAILS    PRESETS MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "WHITE  ADD    ENV  MORE FX";
+    const char *z = list ? p->drum ? "EDIT  CLEAR KIT    REC  MUTE" : "ALGO  PART   REC  MUTE   FX  SOLO" :
+                    cp.overview ? "EDIT + PRESETS  MOVE" : cp.more ? "ENV  BACK" : p->drum ? "ENV  MORE FX    K1  TYPE" : "WHITE  ADD    ENV  MORE FX";
     cv_text_in(0,6,240,&AF_S,a,T_TEXT,T_BG);
     cv_text_in(0,26,240,&AF_S,z,T_MID,T_BG);
     cv_blit(0,192);
@@ -1586,6 +1650,8 @@ static void cp_mix_view(void)
             while (text_w(&AF_S,b)>35) b[str_len(b)-1]=0;
             name=b;
         }
+        if (track->p[P_MUTE]) name="MUTE";
+        else if (perf_solo & (1u<<t)) name="SOLO";
         cv_text_in(x,24,37,&AF_S,name,T_TEXT,bg);
         int y=101-(level*54+TP[P_LEVEL].max/2)/TP[P_LEVEL].max;
         for (int j=0;j<7;j++) {
@@ -1605,7 +1671,6 @@ static void cp_mix_view(void)
         int level=clamp(trk[t].p[P_LEVEL],0,TP[P_LEVEL].max);
         int muted=trk[t].p[P_MUTE], solo=perf_solo & (1u<<t);
         int quiet=muted || (perf_solo && !solo), hot=cp_hot()==t;
-        uint16_t bg=t==(int)song.sel ? T_TINT : T_SURF;
         int db=LEVEL_DB_X10[level];
         if (!level) str_cpy(b,"OFF",sizeof b);
         else if (db>-10 && db<10) {
@@ -1613,24 +1678,11 @@ static void cp_mix_view(void)
             b[db<0 ? 3 : 2]='0'+(db<0 ? -db : db);
         } else fmt_fix(b,db,1);
         cv_text_in(x,3,37,&AF_S,b,quiet ? T_MID : hot ? T_ACCENT : T_TEXT,T_BG);
-        int knob=t-(int)song.sel;
-        const char *label=muted ? "MUTE" : solo ? "SOLO" : "-";
-        char key[5]={'K',0,0,0,0};
-        if (knob>=0 && knob<4) {
-            key[1]='1'+knob;
-            if (muted || solo) { key[2]=' '; key[3]=muted ? 'M' : 'S'; }
-            label=key;
-        }
-        uint16_t badge=muted ? T_ACCENT : solo || !knob ? T_THEME : bg;
-        cv_rrect(x,25,37,20,4,badge,T_BG);
-        cv_text_in(x,27,37,&AF_S,label,
-                   muted || solo || !knob ? T_INK : quiet || *label=='-' ? T_DIM : T_THEME,badge);
     }
-    cv_rect(7,50,226,1,T_LINE);
-    cv_text_on(7,55,&AF_S,"REC  MUTE",T_MID,T_BG);
-    cv_text_r(233,55,&AF_S,"HOLD FX  SOLO",T_MID,T_BG);
-    cv_text_on(7,73,&AF_S,clock ? "EXTERNAL SYNC" : "SELECT  BPM",T_MID,T_BG);
-    cv_text_r(233,73,&AF_S,"OCT-/+  CLOCK",T_MID,T_BG);
+    cv_text(7,23,&AF_S,"ALGO  TRACK",T_MID);
+    cv_text_r(233,23,&AF_S,"PRESETS  LEVEL",T_THEME,T_BG);
+    cv_rect(7,42,226,1,T_LINE);
+    for (int k=0;k<4;k++) cp_home_column(k);
     cv_blit(0,148);
 }
 
@@ -1652,9 +1704,8 @@ static int cp_draw(void)
     int grey = ux.mono;
     if (grey) palette_set(3);
     const mx_src *mod=mx_get(p,&r->ops[cp.slot]);
-    if (wrap.count && wrap.version==p->version &&
-        (cp.page==CP_NOTES || (mx_ui.on && mod && mod->shape==MX_PAT)))
-        cp_wrap_view(p,r,mx_ui.on ? mod : 0);
+    if (wrap.count && wrap.version==p->version && mx_ui.on && mod && mod->shape==MX_PAT)
+        cp_wrap_view(p,r,mod);
     else if (mx_ui.on && mod && mod->shape==MX_PAT) mx_draw(p,&r->ops[cp.slot],mod);
     else if (pin_edit.held) cp_assign_view(p);
     else if (cp.page == CP_HARMONY) hm_view();
@@ -1686,29 +1737,19 @@ static void cp_home_map(const cp_track *p, int lane)
         }
         return;
     }
-    int rows = p->drum ? NLANE : 1;
-    for (int l = 0; l < rows; l++) {
-        const cp_row *r = &p->row[l];
-        int n = r->len && r->len < CP_PAGE ? r->len : CP_PAGE, y = p->drum ? 7*l+2 : 2;
-        uint16_t ink = cp_muted(song.sel,l) ? T_DIM : p->drum && l == lane ? T_ACCENT : T_THEME;
-        int lo = 128, hi = 1;
-        const cp_cell *cells = p->cells+r->start;
-        if (!p->drum) for (int i = 0; i < r->len; i++) {
-            int v = cells[i].note;
-            if (v && v < lo) lo = v;
-            if (v > hi) hi = v;
-        }
-        for (int j = 0; j < n; j++) {
-            int offset = 224*j/n, x = 8+offset, w = 224*(j+1)/n-offset-2;
-            int end = (j+1)*r->len/n;
-            cv_rect(x,y,w,p->drum ? 5 : 54,p->drum && l == lane ? T_TINT : j%4 ? T_SURF : T_GRID);
-            for (int i = j*r->len/n; i < end; i++) {
-                int v = cells[i].note;
-                if (!v) continue;
-                int dy = p->drum ? 0 : 24-(2*v-lo-hi)*23/clamp(hi-lo,8,127);
-                cv_rect(x,y+dy,w,5,ink);
-                if (p->drum) break;
-            }
+    if (!p->drum) {
+        cp_phrase_map(p,p->row,lane,2);
+        return;
+    }
+    for (int l=0;l<NLANE;l++) {
+        const cp_row *r=&p->row[l];
+        int n=clamp(r->len,1,32),y=7*l+2;
+        uint16_t ink=cp_muted(song.sel,l) ? T_DIM : l==lane ? T_ACCENT : T_THEME;
+        for (int j=0;j<n;j++) {
+            int offset=224*j/n,x=8+offset,w=224*(j+1)/n-offset-2;
+            cv_rect(x,y,w,5,l==lane ? T_TINT : j%4 ? T_SURF : T_GRID);
+            for (int i=j*r->len/n;i<(j+1)*r->len/n;i++)
+                if (p->cells[r->start+i].note) { cv_rect(x,y,w,5,ink); break; }
         }
     }
 }
@@ -1725,7 +1766,7 @@ static void cp_home(void)
     int steps=r->gen==GEN_RIB ? gen_steps(r) : r->len;
     fmt_int(b,steps);
     const char *value = muted ? "MUTE" : r->len ? b : "EMPTY";
-    const char *unit = value == b ? steps == 1 ? "STEP" : "STEPS" : "";
+    const char *unit = value == b ? r->gen==GEN_RIB ? "RIB" : "ARP" : "";
     if (hot) {
         str_cpy(b,focus_value,focus_digits+1);
         value = b;
@@ -1776,8 +1817,8 @@ static void cp_home(void)
             fmt_int(b,cp_cycles(r));
             str_cpy(b+str_len(b),cp_cycles(r)==1 ? " BAR" : " BARS",6);
             cv_text(8,63,&AF_S,b,T_TEXT);
-            if (r->gen==GEN_RIB) cv_text_in(60,63,120,&AF_S,"RIB",T_THEME,T_BG);
-            else if (r->hits) {
+            if (r->gen==GEN_RIB || !r->hits) cp_phrase_info(p,r,60,63,120);
+            else {
                 str_cpy(b,"EUC  ",6);
                 cp_ratio(b+5,r->hits,r->steps);
                 cv_text_in(60,63,120,&AF_S,b,T_THEME,T_BG);

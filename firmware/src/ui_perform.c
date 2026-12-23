@@ -29,11 +29,6 @@ static int cp_pin_target(const cp_track *p)
 
 static void cp_assign(cp_track *p,const int *k,int sel)
 {
-    if (p->row[0].gen==GEN_RIB) {
-        /* A short EDIT alone must still delete an FX slot. */
-        if (sel || k[0] || k[1] || k[2] || k[3]) pin_edit.used=1;
-        return;
-    }
     int rhythm=cp.page==CP_RHYTHM;
     int first=rhythm ? PIN_HITS : p->row[cp.lane].ops[cp.slot].type==CP_REV ? PIN_EVERY : PIN_AMOUNT;
     int count=(rhythm ? PIN_RATE : cp_motion(p->row[cp.lane].ops[cp.slot].type) ?
@@ -64,18 +59,12 @@ static void cp_assign(cp_track *p,const int *k,int sel)
     }
 }
 
-/* RIB temporarily occupies Home without overwriting the track's pins. */
-static int cp_home_key(const cp_track *p,int k)
-{
-    return p->row[0].gen==GEN_RIB ? pin_id(0,0,PIN_HITS+k) : p->pins.key[k];
-}
-
 static void cp_home_turn(int k,int delta)
 {
     cp_track *p=cp_get(song.sel);
-    int key=cp_home_key(p,k);
+    int key=p->pins.key[k];
     if (!key) {
-        ui_message("SEQ  HOLD EDIT + KNOB");
+        ui_message("FX / SEQ  HOLD EDIT");
         return;
     }
     int lane=pin_lane(key),slot=pin_slot(key),kind=pin_kind(key);
@@ -120,11 +109,12 @@ static const char *cp_pin_label(const cp_track *p,int key)
 static void cp_home_column(int k)
 {
     const cp_track *p=cp_get(song.sel);
-    int key=cp_home_key(p,k);
+    int key=p->pins.key[k];
     if (!key) {
         char label[]="K1";
         label[1]+=k;
-        draw_column(k,label,"-","",T_DIM,-1,ICON_NONE);
+        if (cp.page==CP_MIX) cv_text_in(4+k*58,59,58,&AF_S,label,T_DIM,T_BG);
+        else draw_column(k,label,"-","",T_DIM,-1,ICON_NONE);
         return;
     }
     int kind=pin_kind(key);
@@ -168,6 +158,16 @@ static void cp_home_column(int k)
         break;
     }
     if (!value) { fmt_int(b,v); value=b; }
+    if (cp.page==CP_MIX) {
+        int x=4+k*58;
+        char display[20];
+        str_cpy(display,value,sizeof display);
+        str_cpy(display+str_len(display),unit,sizeof display-str_len(display));
+        cv_text_in(x,48,58,&AF_S,name,T_MID,T_BG);
+        cv_text_in(x,67,58,&AF_S,text_w(&AF_S,display)>56 ? value : display,
+                   kind<PIN_HITS && o->bypass ? T_DIM : T_THEME,T_BG);
+        return;
+    }
     draw_column(k,name,value,unit,kind<PIN_HITS && o->bypass ? T_DIM : VAL(k),
                 hi>lo ? (v-lo)*1000/(hi-lo) : -1,ICON_NONE);
 }

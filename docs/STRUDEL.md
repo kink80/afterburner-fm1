@@ -1,6 +1,6 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.8.0 reports `AFTERBURNER v0.8.0-s26`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.9.0 reports `AFTERBURNER v0.9.0-s27`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.

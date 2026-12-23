@@ -1,9 +1,9 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.8.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.8.0-s26` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.9.0 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.9.0-s27` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
-This experimental build is based on Felucca 1.6.1.
+This release is based on Felucca 1.6.1.
 
 ## Before installing
 
@@ -39,13 +39,16 @@ This experimental build is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download the matching **source archive**, **afterburner-0.8.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.8.0).
-Extract the source. Put the firmware and checksum file alongside this project's README.
-From that directory on macOS or Linux, run these checks with Python 3 installed.
+Download **afterburner-0.9.0-source.tar.gz**, **afterburner-0.9.0.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.9.0).
+In the download directory, verify the files, then extract the source. Put the firmware alongside the extracted README.
+On macOS or Linux with Python 3 installed, run the following in the download directory.
 
 ```sh
-shasum -a 256 -c SHA256SUMS
+grep -E '  afterburner-0\.9\.0(\.fwsc|-source\.tar\.gz)$' SHA256SUMS | shasum -a 256 -c -
+tar -xzf afterburner-0.9.0-source.tar.gz
+cd afterburner-fm1-0.9.0
+cp ../afterburner-0.9.0.fwsc .
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install mido python-rtmidi
@@ -53,13 +56,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.8.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.9.0.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.8.0.fwsc
+python tools/fm1_install.py afterburner-0.9.0.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -70,6 +73,8 @@ If a transfer is interrupted, keep the same device connected and follow the inst
 recovery instructions. Do not bypass identity or loader checks.
 
 ## First hardware check
+
+> These instructions cover 0.9.0. Some illustrations show older screens. See the [previous panel guide](https://github.com/kink80/afterburner-fm1/blob/v0.8.0/docs/DEVICE.md) for 0.8.0.
 
 Start with low monitoring volume. Press **ARP** once from HOME. Enter a few notes,
 turn SELECT while stopped to audition individual notes, then press PLAY. Change
@@ -82,26 +87,27 @@ out any new work and check the sizes of USR1–3.
 
 | Control | Action |
 | --- | --- |
-| FX | Open the pattern effects. Tap again to toggle the full stack. Hold to solo |
+| FX | Open the pattern effects. Turn PRESETS right for the stack, left for detail. Holding FX here leaves the mix alone |
 | SCL | Open Harmony. Tap again to switch between chords and scales. Hold for Follow |
 | GLO | Open the six-part mixer. Tap again to return |
-| ARP | Open Notes, then toggle Notes and the instrument list |
+| ARP | Open Notes. Tap on a step for detail. Hold on the main grid for Instruments |
 | SEQ | Open Rhythm. A second press stays on Rhythm |
 | ALGO | Change instrument |
-| SELECT | Move through notes, set cycles in Rhythm or choose an operator slot |
-| OCT− / OCT+ | Move between pages of 16 cells in Notes |
+| SELECT | Move through notes or FX slots. SEQ leaves SELECT unused |
+| OCT− / OCT+ | Jump eight blocks, eight positions inside a rest, or one page of 16 drum pads |
 | REC / EDIT | Insert a rest or delete a melodic cell in Notes |
 | K1–K4 in Notes | Pitch or drum hit, repeats, weight, probability |
 | K1–K4 in Euclid | Hits, steps, rotation, rate |
-| ENV in Rhythm | Cycle through generators |
-| LFO in Rhythm | Open STRUCT, then toggle its bypass |
+| OCT− / OCT+ in SEQ | Previous or next generator |
+| PRESETS in SEQ | Right for timing (K1 written ARP positions, K2 duration in bars), left for generator controls |
+| LFO in Rhythm | Bypass or restore STRUCT while it is selected |
 | REC in a generator | Print the loop to Notes. In STRUCT, reset the grid. RIB stays live |
 | First black key in melodic FX | Insert ADD. Tap LFO to edit its offsets |
 | Second black key in melodic FX | Insert UNISON. K2 selects 1–3 oscillators |
 | Third black key in melodic FX | Insert VIBRATO. K2 sets depth. Hold LFO and turn K4 for rate |
 | Fourth black key in melodic FX | Insert PITCH. K2 shifts the whole note. Hold LFO for a sweep |
 | SAVE | Tap for project save, hold to undo one pattern edit |
-| HOME | Leave the composer |
+| HOME | Return one level. Hold in step detail to go straight to performance |
 
 Six parts share eight voices. Each part can use 2,000 bytes of pattern text,
 including all its drum lanes. The project holds 8,000 bytes in total.
@@ -112,12 +118,14 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s26 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s27 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
 or ADD. Use 0.3.0 or later for chance on a whole group. Use 0.4.0 or later
-for patterns with automated DETUNE, UNISON, VIBRATO or PITCH.
+for patterns with automated DETUNE, UNISON, VIBRATO or PITCH. The 0.8.0
+panel decoder cannot read weighted rests. Keep a separate copy before
+saving a pattern with a weighted rest if you need to return to 0.8.0.
 
 **Importing patterns in this build** requires [editable panel data](STRUDEL.md#editable-patterns).
 Convert source expressions to note or drum steps, effects and knob assignments
@@ -132,25 +140,21 @@ of nested lambdas. It reserves stack space for error handling.
 
 ### Six-part mixer
 
-![K1 follows the highlighted fader from T1 to T2 and T6](images/strudel-mixer.png)
+![T3 selected with its filter and three other assignments](images/angle-glo.png)
 
-Tap **GLO** to see all six faders. Turn **ALGO** to select an instrument.
-**K1** always controls its level. **K2–K4** control the next instruments
-to the right, stopping at T6. Each fader shows its level in dB. The badge
-below it identifies the knob. An **M** or **S** beside the knob means
-muted or soloed. Adjusting a muted fader leaves it muted.
+Tap **GLO** to see all six faders. Turn **ALGO** to select a track, then
+**PRESETS** to change its level. The other five levels stay put. **MASTER**
+changes the volume of the whole mix. Use the track levels to balance parts.
+A separate VOL effect is useful for changes within a pattern.
 
-| Selected part | K1 | K2 | K3 | K4 |
-| --- | --- | --- | --- | --- |
-| T1 | T1 | T2 | T3 | T4 |
-| T2 | T2 | T3 | T4 | T5 |
-| T3 | T3 | T4 | T5 | T6 |
-| T4 | T4 | T5 | T6 | — |
-| T5 | T5 | T6 | — | — |
-| T6 | T6 | — | — | — |
+**K1–K4** follow the selected track’s [Home assignments](#home-performance-controls).
+For example, select HPF in **FX**, hold **EDIT**, select AMOUNT with **SELECT**,
+turn **K1** and release **EDIT**. On GLO or Home, K1 now changes that track’s
+filter cutoff. Empty assignments stay idle.
 
-- Turn **ALGO** to select a part. Tap **REC** to mute it or hold **FX** to
-  solo it. In this view the whole drum kit is one instrument.
+- Tap **REC** to mute the selected track or hold **FX** in GLO to solo it.
+  A muted part stays muted when you change its level. In this view the whole
+  drum kit is one instrument.
 - Tap black keys **1–6** to mute or unmute parts directly. The individual
   drum mutes stay as you left them.
 - Turn **SELECT** for tempo. **OCT− / OCT+** select internal, USB or TRS
@@ -170,18 +174,17 @@ part's follow mode with K2 or SELECT. K1 or ALGO selects a part, K3
 changes octave and K4 sets the voice mode. Release to return to the
 previous view. Drums keep their original pitches.
 
-Tap **FX** to edit the pattern chain. Tap again to switch between the
-selected effect and the overview. Hold **FX** to solo the current part or
-drum lane until release. The old master effects key map and latch are
-retired.
+Tap **FX** to edit the pattern chain. Turn **PRESETS** right for the
+overview or left for detail. Hold **FX** from Home to solo the current part
+or drum lane until release. Holding **FX** inside the FX editor leaves the
+mix alone. A tap still returns from an FX value pattern.
 
 **GLO + SELECT** changes tempo. In the pattern editor **GLO + REC** toggles
 mute for the selected part or kit lane. In Instruments, REC alone does
 the same. HOME always returns to performance.
 
-Play two or more steps, then tap **LFO** to group the last two or **ENV**
-to alternate them. **K2** extends the selection to the left. Tap **LFO**
-to apply or **EDIT** to cancel. Hold **LFO** for detailed editing.
+In Notes, **tap ARP** to [edit the selected step](#step-detail).
+The LFO and ENV grouping shortcuts apply only inside FX value patterns.
 
 ### Home performance controls
 
@@ -190,23 +193,19 @@ to apply or **EDIT** to cancel. Hold **LFO** for detailed editing.
 Each instrument has four Home knobs. Blank slots stay idle. A kit shares
 four slots across its drum lanes. The sound itself stays editable on the
 sound pages. HOME LEVELS keeps the first four levels.
-While [RIB](#live-rib-on-angle) is active, its four controls take over
-Home for that instrument. Leave RIB to use or change the saved assignments.
+[RIB](#live-rib-on-angle) uses the same assignment rules as other generators.
+Your four pins stay in place when you switch generators.
 
-1. From Home tap **SEQ** for Rhythm or **FX** for Pattern FX.
-   Select an existing effect, or add one with a white key.
-2. Hold **EDIT**. The Home Knobs panel shows the current assignments.
-   Turn the desired K1–K4 to assign the selected effect's amount.
-   Release EDIT. A short tap of EDIT still removes the selected effect.
-3. For another target, turn **SELECT while holding EDIT** before turning
-   the destination knob. Rhythm offers HITS, DIVS, ROTATE and RATE. FX
-   offers AMOUNT where available, EVERY, LENGTH and ON/OFF. PAN, VOL,
-   LPF, HPF and PITCH also offer DEPTH and SPEED. Turning a depth or speed
-   knob activates sine modulation if the effect is static.
-4. To unassign, hold EDIT and use SELECT to reach CLEAR. Turn the knob to
-   clear. Moving an effect with PRESETS moves its assignments with it.
-   Deleting an effect clears the assignments to it. Save the project to
-   keep the layout. Use s13 or later for patterns with these assignments.
+1. Open **SEQ** on a written pattern or select an existing **FX** slot.
+2. Hold **EDIT** to see the Home assignments. Choose the parameter with
+   **PRESETS** in SEQ or **SELECT** in FX. SEQ offers the current generator's
+   four controls. FX offers AMOUNT where available, EVERY, LENGTH and ON/OFF.
+   PAN, VOL, LPF, HPF and PITCH also offer DEPTH and SPEED.
+3. Turn the destination **K1–K4**, then release EDIT. A rhythm pin follows
+   the same knob position when you change generators.
+4. To unassign, choose CLEAR and turn the destination knob. Moving an effect
+   with **EDIT + PRESETS** moves its assignments with it. Deleting the effect
+   clears its assignments. Save the project to keep your layout.
 
 ### Automatic modulation
 
@@ -298,52 +297,99 @@ To play the forward phrase from [arp.js](https://github.com/kink80/strudel_tunes
    Tap SCL again for chords. Both views share roots and durations.
 3. Tap **ARP**. With the input octave at zero, play **C4, REC, E4, REC,
    G4, REC, C5**. The display shows degrees 0, 4, 7 and 12. REC enters a rest.
-4. Play **G4**. Tap **LFO** to preview `[12 7]`, then press **REC**
-   to apply and enter the final rest. Press **PLAY** to hear `0 ~ 4 ~ 7 ~ [12 7] ~`.
+4. With C5 selected, tap **ARP** and play **G4** to make `[12 7]`. Tap
+   **HOME** and press **REC** to enter the final rest. Press **PLAY** to hear `0 ~ 4 ~ 7 ~ [12 7] ~`.
    To hear the reversed phrase, add REV from Pattern FX.
 
-![One step set to alternate, choose randomly or stack](images/strudel-choices.png)
+#### Reading and weighting notes
 
-#### Group steps after playing
-
-1. Play the notes or drum hits. To group an earlier passage, turn **SELECT**
-   to its last step. The footer highlights the selected expression.
-2. Tap **LFO** for SPLIT or **ENV** for ALTERNATE. The preview starts with
-   the last two steps. The pattern keeps playing unchanged.
-3. Turn **K1** to choose a mode and **K2** to include up to 16 steps.
-   **K3** sets the weight of the whole group. **K4** sets its chance.
-   The orange range counts top-level steps. Each existing group counts as one.
-4. Tap **LFO** to apply or **EDIT** to cancel. Playing the next key applies
-   the group and continues in one edit. **REC** does the same with a rest
-   in Notes. Hold **SAVE** to undo.
-
-Notes close up around the new step. Drums keep the same grid length.
-The roll starts at the first selected pad, the remaining selected pads
-become rests, and hits outside the selection stay on their original beats.
-
-| Mode | Example | Playback |
+| K3 weights one note | Tap ARP on step 2 | Turn PRESETS and play two keys |
 | --- | --- | --- |
-| SPLIT | `[12 7]` | Play 12 then 7 in the same step |
+| ![Weight two](images/arp-weight.png) | ![Split with one note and an empty slot](images/arp-detail.png) | ![Three notes in Random mode](images/arp-random.png) |
+
+ARP shows up to eight equal blocks. Turn **SELECT** to move one block at a time
+or tap **OCT− / OCT+** to jump eight. Blue down and green up chevrons
+mark negative and positive offsets. Zero is neutral. A violet right
+chevron gives the number of members in a group. A blank cell is a rest.
+The orange outline follows your selection, independently of playback.
+
+**K3** sets relative time from 1 to 8. In `C4@2 D4 E4` the first note
+starts once and occupies half the phrase. D4 and E4 get a quarter each.
+**K2** sets repeats. In `C4*2@2 D4 E4` C4 sounds twice in that same half.
+**REC** enters a rest. Replacing the first note with REC gives
+`~@2 D4 E4`, equivalent in time to `~ ~ D4 E4`. Select the blank cell
+to adjust its weight. An envelope or gate can shorten what you hear.
+RIB plays its own sequence, so switch to Euclid with hits off to hear
+the written timing directly.
+
+Older projects may include a two-note alternate on one cell. Turn
+**PRESETS** on that cell to edit its second pitch. For new alternates,
+choose ALTERNATE in the group editor.
+
+#### Editing rests
+
+On a melodic track, one rest between notes is blank. Diagonal stripes
+mark two or more folded rests. The number between the stripes counts
+the hidden positions. A striped **+** opens the remaining silence at
+the end of the phrase. An empty track shows a plain **+**. Drum pads
+keep their fixed positions.
+
+| ANGLE T3 | Inside + at step 14 | After inserting C4 |
+| --- | --- | --- |
+| ![Two rests, C2 and plus](images/arp-sparse.png) | ![Position 11 of 29](images/arp-gap.png) | ![C4 follows ten rests](images/arp-insert.png) |
+
+1. On ANGLE T3, turn **SELECT** to **+** and tap **ARP**. The first
+   three positions hold two rests and C2. The remaining 29 are available.
+2. Turn **SELECT** to move one position or use **OCT− / OCT+** to jump
+   eight. The left counter shows the original step. The right counter
+   shows your position within the gap. Play a key to fill that position.
+3. **EDIT** inside a gap restores silence in place. **HOME** folds the
+   remaining rests back into blocks. The phrase length and other onsets
+   stay fixed. Hold **SAVE** to undo an edit.
+
+For quick entry, play a key directly on a selected rest block or **+**.
+This fills the first available position. If the phrase has no trailing
+rests, **+** appends a step. On the main grid, **REC** on a selected gap
+adds one position and **EDIT** removes one. These two length edits shift
+later steps. **K3** changes the weight of the selected position. A weighted
+rest counts as one written position.
+
+#### Step detail
+
+1. Turn **SELECT** to a note or drum hit and tap **ARP**. The first
+   member is the original note. Playing another key adds a member inside
+   the same step. Neighboring steps and the parent weight stay in place.
+2. Turn **PRESETS** to choose how the members play. You can do this
+   before adding a second note or while the group plays. Edits take
+   effect immediately. Opening a step and leaving it alone preserves it.
+3. Turn **SELECT** to a member to replace it, or select **+** to append.
+   **K1–K4** edit pitch or hit, repeat, weight and chance. **REC** writes
+   a rest. **EDIT** deletes a member. With one member left, the group
+   collapses to that member and keeps the parent duration.
+4. Tap **ARP** on a member to go deeper. **HOME** returns to the previous
+   level with the same member selected. Hold **HOME** to return to
+   performance from any depth. Hold **SAVE** to undo the last change.
+
+| PRESETS | Example | Playback |
+| --- | --- | --- |
+| SPLIT | `[12 7]` | Play 12 then 7 within the step, sharing its time by weight |
+| STACK | `[12,7]` | Play both at once. Use a polyphonic voice to hear both |
 | ALTERNATE | `<12 7>` | Play 12 on one pass, 7 on the next, then repeat |
 | RANDOM | `[12\|7]` | Pick one on each pass. The same note can repeat |
-| STACK | `[12,7]` | Play both at once. Use a polyphonic voice to hear both |
 
-For `[0 [4 7]]`, play **0, 4, 7**, tap **LFO twice** to make `[4 7]`,
-then tap **LFO twice** again to group it with 0. For `<0 [4 7]>`, use
-**ENV → LFO** for the second pair of taps.
+To build `[0 [4 7]]`, play **0**, tap **ARP**, play **4**, tap **ARP**
+again and play **7**. Tap **HOME** once and choose ALTERNATE with
+**PRESETS** for `<0 [4 7]>`. Tap **HOME** again to return to the grid.
+On that grid, K3 weights the entire group and K4 sets its chance.
 
-Hold **LFO** on a step for detailed editing. Opening a single note keeps
-it and queues the next key for the second position. Tap **ENV** inside a
-group to cycle modes. Turn **K3** on a closed group to weight the entire step.
-Inside the group, K3 weights the selected member. In an existing group, **SELECT** picks a note to replace or
-the **+** to append. Use **REC** for a rest, **EDIT** to remove a member,
-and K1–K4 for pitch or hit, repeat, weight and chance. On drums, a white key
-enters a hit of the selected drum. Black keys still select lanes.
+| Step 2, member 3 | Back on the main grid |
+| --- | --- |
+| ![Stack inside the third member](images/arp-nested.png) | ![Step two has three members](images/arp-parent.png) |
 
-Press **LFO** on a member to open another level. Tap **ARP** to
-return one level. Hold **SAVE** to undo the last edit. The panel supports
-16 members per group, three levels and 16 groups per instrument, shared
-across a kit. Source size, compiler limits and polyphony still apply.
+The panel supports 16 members per group, three levels and 16 groups
+per instrument, shared across a kit. Source size, compiler limits and
+polyphony still apply. In drum detail, white keys enter hits for the
+selected drum. Black keys select lanes.
 
 ### Global Harmony
 
@@ -356,7 +402,7 @@ another piano key transposes even a hand-edited progression.
 
 **Quick start** — On a fresh part, choose E, press ARP and play C4, C4,
 G4, C4. Press PLAY. The same bass rhythm now follows Em, Em, F and D.
-For a pad, go Home, tap ARP twice, turn ALGO to the pad, choose SHELL
+For a pad, go Home, tap ARP, hold ARP, turn ALGO to the pad, choose SHELL
 with K2 and POLY with K4. Press ARP and enter a single C4 to trigger a
 shell on each bar. The progression itself uses no voices.
 
@@ -389,7 +435,7 @@ Selecting a new preset replaces the current chord sequence.
 
 ![A shell pad, scale degrees and a custom chord](images/strudel-follow.png)
 
-**Instruments** — From Notes tap ARP, or from Home tap ARP twice. K2 sets
+**Instruments** — Hold ARP on the main Notes grid. Tap ARP to return to Notes. K2 sets
 FOLLOW, K3 shifts the register by up to two octaves and K4 selects the
 instrument's voice mode. Use POLY for FULL and SHELL. When Harmony is
 first set up, empty melodic parts start in ROOT. Existing lines stay ABS
@@ -418,27 +464,45 @@ functions `chord()` or `.voicing()` to the upload parser.
 
 ### Reading the display
 
-![Pattern length, a cutoff edit and the hi-hat row](images/strudel-home.png)
+| Home on T3 | SEQ timing on T3 | Home on T2 |
+| --- | --- | --- |
+| ![32 ARP positions](images/angle-home.png) | ![32 ARP positions over two bars](images/angle-timing.png) | ![16 RIB steps and 16 stored positions](images/angle-rib.png) |
 
-**HOME** shows the selected sound and pattern length. Turn a knob to see
-its name, value and unit. The underline marks the selected part. On an
-empty part, tap ARP to add notes or drum hits, SEQ for rhythm or SCL to
-edit global harmony.
+**HOME** shows the selected sound and the number of written **ARP**
+positions, including rests. RIB shows the generated count at the top
+and the stored ARP length below the map. Turn a knob to see its value
+and unit. The underline marks the selected track.
 
-The map shows the written pattern before effects. Longer phrases fit into
-16 columns. In RIB the map shows the generated cycle with up to 32 steps.
-For kits, each of the eight rows spans its own pattern length.
-The selected drum is orange. Below the map are the bar count, Euclidean
-rhythm if set, FX count and the first eight effects in order. A line through
-an effect means bypassed.
+**SEQ → PRESETS right** opens timing. **K1 ARP LEN** extends with rests
+or trims positions from the end. **K2 BARS** sets the duration of the
+phrase before rate changes. AUTO gives one bar for positions 1–16, two
+for 17–32, and another bar per additional group of 16. Setting two bars
+does not fill a shorter phrase. **PRESETS left** returns to the generator.
+Euclid DIVS divides the rhythm mask. RIB’s K3 STEPS sets its own length.
+
+- ANGLE T2 has 16 written positions. Choose one bar and set RIB STEPS to 16.
+- On T3 and T5, enter two rests and C2. Raise ARP LEN from 3 to **32**.
+  This adds 29 trailing rests. Set BARS to 2. At equal weights, C2 is
+  the third sixteenth of the first bar.
+- T4 has two positions in one bar. REPEAT 8 on each gives 16 attacks.
+  Weight changes the share of the phrase a position takes. Neither
+  control adds positions.
+
+Each filled tile in the melodic map is an occupied position, each dash
+a rest. Read the first 16 from left to right, then the second row.
+Above 32 positions the display groups adjacent positions. Striped gaps
+in ARP still count at their full length. The RIB map shows its generated
+pitches. Kits show eight lanes with the selected drum in orange.
+The FX strip shows the first eight effects in order, with bypassed effects
+crossed out.
 
 LARGE keeps the top readout and map. TRACKS and LEVELS keep their mixer
 controls. On Notes, the step number, pitch and knob values follow your
-selection throughout playback. Turn a knob for a larger readout. SELECT
+selection throughout playback. SELECT
 moves the cursor. The drum grid shows the selected step and drum.
 
-Press ARP again for the six parts. Press SEQ for Rhythm or FX for Pattern FX.
-Press FX again to toggle the full stack.
+Hold ARP on the main grid for the six parts. Press SEQ for Rhythm or FX for Pattern FX.
+Turn PRESETS right in FX to see the full stack.
 On sound pages the large readout follows the active knob and the LFO
 marker follows its phase. Sample-and-hold shows an illustrative shape.
 
@@ -451,7 +515,7 @@ leave. Choose ICE in the display settings for those colours throughout.
 ### Find the hi-hats
 
 Press **ARP**, then turn **ALGO** to **DRUMS** (normally T4). The numbered
-pads under the steps correspond to the first eight black keys from the left.
+pads above the steps correspond to the first eight black keys from the left.
 Black key 4 plays the closed hi-hat and 5 plays the open hi-hat. The other
 keys select kick, snare, clap, tom, rim and bell. Some kits substitute conga,
 clave or cymbal for the last three. When stopped, a black key previews the
@@ -461,13 +525,13 @@ selected drum. White keys toggle hits in its pattern.
 
 ### Clear a kit, a drum lane or a hit
 
-- **Whole kit** — From Home, tap **ARP twice** to open Instruments.
+- **Whole kit** — From Home, tap **ARP**, then hold **ARP** to open Instruments.
   Turn **ALGO** to the drum track and tap **EDIT**. The display asks
   **CLEAR ALL DRUM LANES?** even when the selected drum has no hits.
 - **One lane** — From Home, tap **ARP once** to open the drum grid on
   that track. Choose a drum with its black key and **hold EDIT** until
   you see **CLEAR THIS DRUM LANE?**
-- **One hit** — On the grid, tap **EDIT** to remove the selected hit
+- **One hit** — On the grid, tap **REC** to remove the selected hit
   immediately. You can also toggle it with its white key.
 
 Press **OCT+** to confirm a prompt or **OCT-** to cancel. Clearing removes
@@ -477,9 +541,9 @@ another edit or switching tracks or lanes.
 
 ### Rhythm generators
 
-Start with notes in **ARP**, then tap **SEQ**. Tap **ENV** to move through Euclid,
+Start with notes in **ARP**, then tap **SEQ**. Use **OCT− / OCT+** to move through Euclid,
 T-GATE, RGEN, PGEN, TRANCE ARP, STRUCT and RIB. Drum lanes skip TRANCE ARP and RIB. On a blank
-drum lane, ENV supplies one hit to get you started. Each mode opens at its
+drum lane, choosing a generator supplies one hit. Each mode opens at its
 defaults. Returning to Euclid brings back its previous settings.
 
 | Mode | K1 | K2 | K3 | K4 |
@@ -504,7 +568,10 @@ It plays 16 hits per bar and realigns after five bars. DOWN reverses the order,
 BOUNCE travels both ways and MIX chooses a repeatable rearrangement.
 Other rhythms restart each loop. K2 can restart the sequence earlier.
 
-These four generators keep your source cells editable in ARP. SELECT adjusts bars.
+These four generators keep your source cells editable in ARP. Turn **PRESETS**
+right to set **K1 ARP LEN** (source steps) and **K2 BARS** (phrase length).
+AUTO allows one bar per 16 source steps, rounded up. Shortening LEN removes
+trailing steps. Turn PRESETS left to return to the generator.
 Rhythm assignments on HOME follow the four controls of the current mode.
 Press **REC** in one of these four modes to print the result to ordinary editable steps.
 Printing a free arp includes the full phase cycle. Printing requires simple
@@ -517,10 +584,10 @@ RIB requires AFTERBURNER 0.8.0 or later. Version 0.7.0 loads a saved RIB
 track empty. Keep a copy of the original project if you plan to downgrade.
 
 1. Load **ANGLE** from **slot C** and select **T2 Acid** with **ALGO**.
-2. Tap **SEQ → LFO → ENV**. LFO jumps to STRUCT and ENV advances to RIB.
-3. Tap **HOME** and press **PLAY**. K1 **RANGE** starts at **10**, K2
-   **SHIFT** at **−7**, K3 **STEPS** at **16** and K4 **CYCLE** at **46**.
-   The same controls work in SEQ.
+2. Tap **SEQ**. From Euclid, tap **OCT−** once for RIB. If RIB is already
+   selected, stay there.
+3. Press **PLAY**. In SEQ, K1 **RANGE** starts at **10**, K2 **SHIFT**
+   at **−7**, K3 **STEPS** at **16** and K4 **CYCLE** at **46**.
 4. Turn **K4** one click to **47** to hear a different repeating phrase.
    Turn back to **46** to recover the original. Changes take effect at
    the next sixteenth-note window.
@@ -528,26 +595,29 @@ track empty. Keep a copy of the original project if you plan to downgrade.
 RIB samples one source cycle and repeats it. At each step, RANGE sets
 the number of possible values starting at zero. SHIFT moves them together.
 With ANGLE's scale follow, the defaults give degrees −7 through +2.
-SELECT in SEQ sets the phrase duration independently of the source cycle.
+For phrase duration, turn PRESETS right and adjust K2 BARS. Turn PRESETS
+left to return to RIB. To put CYCLE on Home, hold EDIT in SEQ, turn
+PRESETS three clicks right, turn the destination knob and release EDIT.
 
 **ARP** edits the stored notes you hear again when you leave RIB.
 **FX** edits the active chain throughout. **REC** keeps RIB live.
 Saving the project preserves the generator, its settings, notes, FX and
-Home assignments. To leave RIB, tap **SEQ → ENV** to return to Euclid.
-On the original Acid track, Home returns to **ACID ENV, DRIVE, DUCK, VOL**.
+Home assignments. To leave RIB, select **OCT+** in SEQ to return to Euclid.
+The original ANGLE project keeps **ACID ENV, DRIVE, DUCK, VOL** on Home.
+The stock-voice walkthrough balances the parts in GLO and leaves T2 K4 free.
 
 ### Independent gate rhythm
 
-From Notes, tap **SEQ**, then **LFO** to select STRUCT. It starts with
+From Notes, tap **SEQ**, then use **OCT− / OCT+** to select STRUCT. It starts with
 the SWITCH rhythm. Each lit white key starts a note using the melody's
 pitch at that instant. Its length is the distance to the next hit or bar
 line, scaled by **K4**. A leading gap stays silent. The grid repeats each
-bar, even when **SELECT** stretches the source melody across several bars.
+bar, even when **K2 BARS** stretches the source melody across several bars.
 
 - Tap **white keys 1–16** to toggle hits. In a kit, black keys pick a lane.
 - **K1** loads SWITCH, FULL, EVEN, OFFBT, 3-3-2 or EMPTY. **K2** rotates the
   grid and **K3** sets its length. **K4** sets gate length from 10% to 100%.
-- Tap **LFO** again to bypass or restore the grid. **REC** resets the hits
+- Tap **LFO** to bypass or restore the grid. **REC** resets the hits
   to the current preset. Changing presets or generators replaces the grid.
   Hold **SAVE** immediately to undo an edit.
 
@@ -557,7 +627,7 @@ bar, even when **SELECT** stretches the source melody across several bars.
 
 From Notes, tap **FX**. Add effects by tapping white keys. Release the
 key and the effect stays on the selected row. SELECT moves along the chain,
-PRESETS moves the selected effect, REC toggles bypass and EDIT removes it.
+EDIT + PRESETS moves the selected effect, REC toggles bypass and EDIT removes it.
 K1 changes the type, K2 sets the amount, K3 sets the period in cycles and
 K4 sets how many cycles it stays on during each period. A period of one runs
 continuously. Every four with length two runs on cycles 1–2, 5–6 and so on.
@@ -604,10 +674,10 @@ and black (B) keys separately from the left. Open Notes with **ARP**.
 | Step | Keys and buttons | Result |
 | --- | --- | --- |
 | 1 | W5, then set K3 to 2 | `0@2` |
-| 2 | W1, W2, B3, LFO twice, ENV, K3 to 3, LFO | `<-7 [-5 -2]>@3` |
-| 3 | W5, W3, W6, B4, ENV, K2 to 4, K3 to 3, LFO | `<0 -3 2 1>@3` |
+| 2 | W1, ARP, PRESETS to ALTERNATE, W2, ARP, B3, HOME twice, K3 to 3 | `<-7 [-5 -2]>@3` |
+| 3 | W5, ARP, PRESETS to ALTERNATE, W3, W6, B4, HOME, K3 to 3 | `<0 -3 2 1>@3` |
 
-1. Tap **SEQ → LFO**. Keep **SWITCH**, rotation 0, 16 steps, gate 70%
+1. Tap **SEQ**, then **OCT− twice** from Euclid for STRUCT. Keep **SWITCH**, rotation 0, 16 steps, gate 70%
    and **AUTO 1**. This already sets the gate length.
 2. Tap **FX → B1**. Set **K2** to **7**. Tap **LFO** and play
    **W8, W7, W5, W5, W6**. Leave K4 at one bar per step.
@@ -671,6 +741,8 @@ these overrides. The SUB BASS preset uses SIN and works with DETUNE.
   a balanced pair or the pair plus a centre. One disables the spread.
   With UNISON alone, the width comes from the preset or defaults to 14
   cents if its detune is zero. All oscillators share one synth voice.
+  On SUPER with DETUNE active, bypassing UNISON 3 sounds identical.
+  Compare 1, 2 and 3 on successive hits to hear the difference.
 - **Black key 3** adds **VIBRATO**. K2 sets the depth of a continuous
   sine pitch movement from 0 to 100 cents. Hold **LFO** and turn **K4**
   for 1–8 Hz. Try 15 cents at 5 Hz on a sustained note.
@@ -712,6 +784,11 @@ Add **DUCK** to the part that should dip. Hold **LFO** and turn K1 to select
 the trigger track, K2 to choose ALL or one drum key, K3 for depth and K4
 for recovery from 40 to 600 ms. The default is the first other kit's kick
 at 80% with 160 ms recovery. A muted lane does not trigger a new dip.
+ANGLE uses T1 KICK at 80% with a 240 ms recovery. Gain dips to about
+20%, reaches 60% halfway through and returns to full level at 240 ms
+unless another kick retriggers it.
+
+![DUCK trigger, depth and recovery](images/angle-duck.png)
 
 Use **STRUM** on a polyphonic chord, group or HARM stack. It spreads
 simultaneous events in their source order. **HUMANIZE** adds a repeatable
@@ -756,11 +833,11 @@ cursor direction, octave shows pitch shifts and drop shows chance.
 On Rhythm, enable hits with K1 to see a rotating pointer on a ring of up
 to 32 steps. Larger rhythms keep the grid so all divisions remain visible.
 
-Tap **FX** on Pattern FX to see all 32 positions in reading order. A line
+Turn **PRESETS** right in Pattern FX to see all 32 positions in reading order. A line
 through an effect means bypassed. A bar below it shows the active fraction
 of a repeating window. SELECT moves one position and OCT−/+ moves one row.
-Tap FX again or turn K1–K4 to open the selected effect. REC, EDIT and
-PRESETS work in both views. The overview keeps the same selection.
+Turn PRESETS left or turn K1–K4 to open the selected effect. REC, EDIT and
+EDIT + PRESETS work in both views. The overview keeps the same selection.
 
 Each row holds up to 32 effects within the part's source, tree and event
 limits. Early and late use sixteenths of a cycle. Drop and send amounts use
