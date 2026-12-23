@@ -202,20 +202,14 @@ static void cp_write_cell(const cp_cell *c, const cp_bank *bank)
             cp_write_cell(&g->cells[j],bank);
         }
         cp_put(g->mode==CG_ALT ? ">" : "]");
-        if (c->weight) { cp_put("@"); cp_number(c->weight+1); }
-        if (c->drop) { cp_put("?0."); cp_number(c->drop); }
-        return;
-    }
-    if (!c->note) {
-        cp_put("~");
-        return;
-    }
-    if (c->alt) cp_put("<");
-    cp_number(c->note - 1);
-    if (c->alt) { cp_field(c->alt - 1); cp_put(">"); }
-    if (c->repeat) { cp_put("*"); cp_number(c->repeat + 1); }
+    } else if (c->note) {
+        if (c->alt) cp_put("<");
+        cp_number(c->note - 1);
+        if (c->alt) { cp_field(c->alt - 1); cp_put(">"); }
+        if (c->repeat) { cp_put("*"); cp_number(c->repeat + 1); }
+    } else cp_put("~");
     if (c->weight) { cp_put("@"); cp_number(c->weight + 1); }
-    if (c->drop) { cp_put("?0."); cp_number(c->drop); }
+    if ((c->note || c->group) && c->drop) { cp_put("?0."); cp_number(c->drop); }
 }
 #include "ui_generate.c"
 
@@ -350,6 +344,19 @@ static int cp_write(const cp_track *p, int replace, const cp_edit *edit)
     return 1;
 }
 
+static int cp_read_suffix(const char **src,cp_cell *c)
+{
+    uint8_t v;
+    if (cp_take(src,"@")) {
+        if (!cp_read_num(src,2,8,&v)) return 0;
+        c->weight=v-1;
+    }
+    if ((c->note || c->group) && cp_take(src,"?0.")) {
+        if (!cp_read_num(src,1,9,&v)) return 0;
+        c->drop=v;
+    }
+    return 1;
+}
 static int cp_read_cell(const char **src,cp_track *p,cp_cell *c,int l,int depth)
 {
     uint8_t v;
@@ -364,23 +371,14 @@ static int cp_read_cell(const char **src,cp_track *p,cp_cell *c,int l,int depth)
             cp_cell *child=&g->cells[g->len++];
             if (!cp_read_cell(src,p,child,l,depth+1)) return 0;
             if (!c->note) c->note=child->note;
-            if (cp_take(src,alternate ? ">" : "]")) {
-                if (cp_take(src,"@")) {
-                    if (!cp_read_num(src,2,8,&v)) return 0;
-                    c->weight=v-1;
-                }
-                if (cp_take(src,"?0.")) {
-                    if (!cp_read_num(src,1,9,&v)) return 0;
-                    c->drop=v;
-                }
-                return g->len>=2;
-            }
+            if (cp_take(src,alternate ? ">" : "]"))
+                return g->len>=2 && cp_read_suffix(src,c);
             if (!alternate && g->len==1)
                 g->mode=**src==',' ? CG_STACK : **src=='|' ? CG_RANDOM : CG_SPLIT;
         } while (cp_take(src,cp_sep[g->mode]));
         return 0;
     }
-    if (cp_take(src, "~")) return 1;
+    if (cp_take(src, "~")) return cp_read_suffix(src,c);
     int alt = cp_take(src, "<");
     if (!cp_read_num(src, 0, 127, &c->note)) return 0;
     if (p->drum && (alt || c->note != DRUM_LANE_NOTE[l])) return 0;
@@ -393,15 +391,7 @@ static int cp_read_cell(const char **src,cp_track *p,cp_cell *c,int l,int depth)
         if (!cp_read_num(src, 2, 8, &v)) return 0;
         c->repeat=v-1;
     }
-    if (cp_take(src, "@")) {
-        if (!cp_read_num(src, 2, 8, &v)) return 0;
-        c->weight=v-1;
-    }
-    if (cp_take(src, "?0.")) {
-        if (!cp_read_num(src, 1, 9, &v)) return 0;
-        c->drop=v;
-    }
-    return 1;
+    return cp_read_suffix(src,c);
 }
 static int cp_read_row(const char **src, cp_track *p)
 {

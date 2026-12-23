@@ -14,15 +14,17 @@ The name is a nod to the arcade game. The pixel jet on the boot screen was drawn
 
 ![FM-1 showing three views of the pattern editor](docs/images/strudel-composer.png)
 
+[Download the animated ANGLE walkthrough](https://github.com/kink80/afterburner-fm1/releases/download/v0.9.0/ANGLE-FM1-0.9.0.html) and open it in your browser. Build five parts from scratch with factory voices and compare the results with the audio examples.
+
 ## Start with one note
 
 1. On a fresh melodic part, press **ARP** and play a few keys. Press **REC** between notes to add rests.
-2. Press **PLAY**. Turn **SELECT** to pick a note. **K2** repeats it within the step and **K4** changes the chance it plays.
+2. Press **PLAY**. Turn **SELECT** to pick a note. **K2** repeats it within the step, **K3** sets its relative duration and **K4** changes the chance it plays.
 3. Turn **ALGO** to a second part. Give it a different length. The two parts keep their own cycles.
 4. Press **SCL** (sometimes marked **SEL**) to pick a root and progression. Hold **SCL** to decide how each part follows.
 5. Press **FX** to add a filter. Hold **LFO** and turn **K1** to choose a sine wave. Set the low and high values with **K2** and **K3**, then set the sweep length with **K4**.
 
-**Try grouping.** On a melodic part, play three notes. Tap **LFO** to preview a split of the last two, then tap **LFO** to apply. Tap **ENV** followed by **LFO** to alternate the first note with that pair. Hold **LFO** to edit the members. [See the grouping controls](docs/DEVICE.md#group-steps-after-playing).
+**Try step detail.** Play a note, tap **ARP** and play two more notes inside that step. Turn **PRESETS** to choose Split, Stack, Alternate or Random. Tap **HOME** to go back one level. [See the step controls](docs/DEVICE.md#step-detail).
 
 ![FM-1 pattern effect controls](docs/images/strudel-fx-scope.png)
 
@@ -31,20 +33,20 @@ The name is a nod to the arcade game. The pixel jet on the boot screen was drawn
 | Split a beat, alternate notes or choose one at random | [Notes and groups](docs/DEVICE.md#scale-changes-and-groups-of-notes) |
 | Write separate kick, snare and hat patterns in one part | [Kit voices](docs/DEVICE.md#find-the-hi-hats) |
 | Loop a random melody and change its source cycle live | [RIB on ANGLE](docs/DEVICE.md#live-rib-on-angle) |
-| Generate a rhythm and turn it into editable steps | [SEQ and ENV](docs/DEVICE.md#rhythm-generators) |
+| Generate a rhythm and turn it into editable steps | [SEQ generators](docs/DEVICE.md#rhythm-generators) |
 | Build an eight-bar lead from three steps | [STRUCT and ADD](docs/DEVICE.md#build-the-switch-lead) |
 | Bend a sustained note over 32 bars | [PITCH and VIBRATO](docs/DEVICE.md#sweep-a-held-d3-over-32-bars) |
 | Vary the width of each bass hit | [DETUNE and UNISON](docs/DEVICE.md#try-a-moving-bass) |
 | Bring in a pattern from a computer or phone | [Editable steps, FX and Home knobs](docs/STRUDEL.md#editable-patterns) |
-| See the entire effect chain | [Tap FX twice](docs/DEVICE.md#pattern-fx) |
+| See the entire effect chain | [FX, then PRESETS right](docs/DEVICE.md#pattern-fx) |
 | Put your favourite controls on the four knobs | [Home assignments](docs/DEVICE.md#home-performance-controls) |
-| Mix six parts from the selected instrument onward | [GLO and ALGO](docs/DEVICE.md#six-part-mixer) |
+| Set the selected track’s level and play its assigned knobs | [GLO and ALGO](docs/DEVICE.md#six-part-mixer) |
 
-![Six-part mixer on the FM-1](docs/images/strudel-mixer.png)
+![GLO with T3 selected and HPF on K1](docs/images/angle-glo.png)
 
 ## Before you install
 
-**Experimental firmware. Back up your device first.** Read the [storage and recovery notes](docs/DEVICE.md#before-installing) before downloading a package. AFTERBURNER shares flash sectors with other firmwares. Saving can replace existing projects or samples. SLOOP projects are incompatible. Legacy Felucca step sequences and song chains stay silent.
+**Back up your device first.** Read the [storage and recovery notes](docs/DEVICE.md#before-installing) before downloading a package. AFTERBURNER shares flash sectors with other firmwares. Saving can replace existing projects or samples. SLOOP projects are incompatible. Legacy Felucca step sequences and song chains stay silent.
 
 Use the [AFTERBURNER release](https://github.com/kink80/afterburner-fm1/releases) and the [USB installation instructions](docs/DEVICE.md#install-over-usb). The product ID is `FM-1_681019`. To return to stock, use the [official V15 recovery file](https://github.com/m-vave/fm1_open/blob/b178ac43c25f010c60a878056fb5331fe693fd62/sdk/firmware/FM-1_015.fwsc) with the same installer. Reinstalling firmware does not restore user data.
 

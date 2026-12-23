@@ -297,7 +297,7 @@ static int composer(void)
                  pair[0].note + 1 == first && pair[1].note + 1 == second &&
                  pair[1].begin.num == 1 && pair[1].begin.den == 2);
     for (int i = 2; i < 96; i++) tap_key(i % 12);
-    bad += check("ARP opens Notes and accepts six pages", cp.page == CP_NOTES &&
+    bad += check("ARP opens Notes and accepts 96 steps", cp.page == CP_NOTES &&
                  cp_get(0)->row[0].len == 96 && cp_get(0)->cells[0].note == kb_map(TSEL, 0) + 1 &&
                  cp_get(0)->cells[95].note == kb_map(TSEL, 11) + 1);
     turn(EN_SELECT, -1);
@@ -331,6 +331,10 @@ static int composer(void)
     return bad;
 }
 
+static void move_fx(int delta)
+{
+    btn_down(B_EDIT); frame(); turn(EN_PRESET,delta); btn_up(B_EDIT); frame();
+}
 static int pattern_fx(void)
 {
     int bad = 0;
@@ -361,7 +365,7 @@ static int pattern_fx(void)
     tap_key(white(14));
     turn(EN_K2, 1);
     press(B_REC);
-    turn(EN_PRESET, -2);
+    move_fx(-2);
     cp_row *r = &cp_get(0)->row[0];
     bad += check("five FX, bypass and reorder", !cp_get(0)->locked && cp_count(r) == 5 &&
         r->ops[2].type == CP_ROOM && r->ops[2].bypass && r->ops[2].amount == 5);
@@ -427,20 +431,20 @@ static int pattern_fx(void)
     press(B_OCTUP);
     bad += check("page down to last effect", cp.slot == 31);
     uint16_t version = spt_sw_ver[0];
-    press(B_FX);
+    turn(EN_PRESET,1);
     press(B_OCTDN);
     bad += check("overview jumps by rows", cp.overview && cp.slot == 27);
     turn(EN_SELECT,-1);
-    press(B_FX);
+    turn(EN_PRESET,-1);
     bad += check("detail retains selected effect without rewriting the pattern",
         !cp.overview && cp.slot == 26 && version == spt_sw_ver[0]);
-    press(B_FX);
+    turn(EN_PRESET,1);
     turn(EN_SELECT,5);
     turn(EN_K2,-1);
     bad += check("turning a knob opens the selected inspector", !cp.overview && cp.slot == 31 &&
         cp_get(0)->row[0].ops[31].amount == PFX_CUTOFF-1);
     turn(EN_K2,1);
-    turn(EN_PRESET,-8);
+    move_fx(-8);
     bad += check("move from bottom across a page", cp.slot == 23 && cp_get(0)->row[0].ops[23].amount == PFX_CUTOFF);
     press(B_REC);
     bad += check("bypass keeps all 32 positions", cp_get(0)->row[0].ops[23].bypass &&
@@ -584,12 +588,12 @@ static int display_views(void)
     press(B_ARP);
     tap_key(7);
     turn(EN_K2,1);
-    bad += check("Notes highlights K2 at the bottom, preserving the saved palette",
-        cp_hot()==1 && host_screen[194*240+86]==swap16(UI_PALETTES[3].theme) &&
+    bad += check("Notes highlights K2 in the readout, preserving the saved palette",
+        cp_hot()==1 && host_screen[140*240+86]==swap16(UI_PALETTES[3].theme) &&
         ux.mono && settings.palette==UI_GREY_INDEX);
     frames(800);
     bad += check("Notes lets the highlight expire while the cursor stays put",
-        cp_hot()<0 && host_screen[194*240+86]==swap16(UI_PALETTES[3].bg));
+        cp_hot()<0 && host_screen[140*240+86]==swap16(UI_PALETTES[3].bg));
     press(B_SEQ);
     turn(EN_K1,5);
     turn(EN_K2,1);
@@ -697,7 +701,7 @@ static int stable_pattern_display(void)
     for (int home=0; home<2; home++) {
         if (home) press(B_HOME);
         frames(900);
-        int start = home ? Y_FOOT : 54;
+        int start = home ? Y_FOOT : 136;
         int end = home ? Y_GRAPH+H_GRAPH : 240;
         size_t bytes = (end-start)*240*sizeof(uint16_t);
         uint16_t *view = host_screen+start*240;
@@ -785,7 +789,7 @@ static int harmony_panel(void)
     bad += check("new tonic refreshes the scheduler without rewriting source",p->n==1 && p->ev[0].note==62 &&
                  !strcmp(original,spt_source(0)));
     tap_key(11);
-    press(B_ARP); press(B_ARP);
+    press(B_ARP); hold(B_ARP);
     turn(EN_K2,3);
     turn(EN_K3,-1);
     turn(EN_K4,-3);
@@ -865,20 +869,21 @@ static int grouped_notes(void)
     tap_key(7); press(B_REC); tap_key(11); press(B_REC);
     tap_key(14); press(B_REC); tap_key(19);
     int v=spt_sw_ver[0];
-    hold(B_LFO); press(B_ARP);
+    press(B_ARP); press(B_HOME);
     bad+=check("inspect and close leaves the step intact",!zoom.depth && spt_sw_ver[0]==v);
     btn_down(B_SCL); frame(); press(B_OCTUP); press(B_OCTDN); btn_up(B_SCL); frame();
     bad+=check("SCL with octave keys stays in Notes",!zoom.depth && !song.octave && cp.cursor==6);
-    hold(B_LFO); tap_key(14); press(B_ARP); press(B_REC);
+    press(B_ARP); tap_key(14); press(B_HOME); press(B_REC);
     bad+=check("bracketed pair stays inside step seven",cp_get(0)->row[0].len==8 &&
         has(spt_source(0),"60 ~ 64 ~ 67 ~ [72 67] ~"));
-    turn(EN_SELECT,-1); hold(B_LFO);
+    turn(EN_SELECT,-1); press(B_ARP);
     const char *groups[]={"[12 7]","<12 7>","[12|7]","[12,7]","[12 7]"};
+    const int moves[]={0,2,1,-2,-1}; /* split -> alt -> random -> stack -> split */
     for (int i=0;i<5;i++) {
-        if (i) press(B_ENV);
+        if (i) turn(EN_PRESET,moves[i]);
         if (i==4) {
-            press(B_ARP); press(B_FX); tap_key(white(0));
-            press(B_ARP); hold(B_LFO);
+            press(B_HOME); press(B_FX); tap_key(white(0));
+            press(B_ARP); press(B_ARP);
         }
         char src[256];
         snprintf(src,sizeof src,"n(\"0 ~ 4 ~ 7 ~ %s ~\").scale(\"[G:minor G:minor G:minor G:major Eb:lydian Eb:lydian D:phrygian D:phrygian]/8\")%s",groups[i],i==4 ? ".rev()" : "");
@@ -897,20 +902,20 @@ static int grouped_notes(void)
         if (!ok) puts(spt_source(0));
         bad+=check(i==4 ? "arp.js with REV" : groups[i],ok);
     }
-    turn(EN_SELECT,1); press(B_LFO); tap_key(11);
+    turn(EN_SELECT,1); press(B_ARP); tap_key(11);
     bad+=check("nested split preserves both neighbours",has(spt_source(0),"67 ~ [72 [67 64]] ~"));
-    press(B_LFO); press(B_REC); press(B_LFO);
+    press(B_ARP); press(B_REC); press(B_ARP);
     bad+=check("third level and rest, depth guard",zoom.depth==3 && has(spt_source(0),"[72 [67 [64 ~]]]"));
     hold(B_SAVE);
     bad+=check("undo nested edit restores its parent",!zoom.depth && has(spt_source(0),"[72 [67 64]]"));
-    hold(B_LFO); turn(EN_SELECT,1); press(B_EDIT);
+    press(B_ARP); turn(EN_SELECT,1); press(B_EDIT);
     bad+=check("delete collapses pair into a single step",has(spt_source(0),"67 ~ 72 ~"));
-    press(B_ARP); turn(EN_ALGO,3); tap_key(white(0));
-    hold(B_LFO); tap_key(white(1)); press(B_REC);
+    press(B_HOME); turn(EN_ALGO,3); tap_key(white(0));
+    press(B_ARP); tap_key(white(1)); press(B_REC);
     cp_track *kit=cp_get(3);
     bad+=check("drum roll with a rest fits the original pad",kit->drum && !kit->locked &&
         kit->row[cp.lane].len==16 && kit->groups.used==1 && kit->groups.data[0].len==3);
-    press(B_ENV); press(B_ENV);
+    turn(EN_PRESET,3);
     int lane=cp.lane;
     tap_key(black(lane ? 0 : 1));
     tap_key(white(1));
@@ -918,29 +923,29 @@ static int grouped_notes(void)
     bad+=check("switching kit lanes preserves random roll",!zoom.depth && kit->groups.used==1 &&
         kit->groups.data[0].mode==CG_RANDOM && kit->row[lane].len==16 && kit->row[cp.lane].len==16);
     turn(EN_ALGO,-2);
-    hold(B_LFO); press(B_REC); tap_key(7);
+    press(B_ARP); press(B_REC); tap_key(7);
     turn(EN_K2,1); turn(EN_K3,1); turn(EN_K4,-1);
     bad+=check("rest first, then repeat, weight and probability",has(spt_source(1),"[~ 60*2@2?0.1]"));
     for (int i=2;i<CP_PAGE;i++) tap_key(7);
     v=spt_sw_ver[1]; tap_key(7);
     bad+=check("seventeenth child is refused without touching the group",v==spt_sw_ver[1] &&
         cp_get(1)->groups.data[0].len==CP_PAGE);
-    press(B_ARP);
+    press(B_HOME);
     for (int i=1;i<CP_GROUPS;i++) {
-        tap_key(7); hold(B_LFO); tap_key(11); press(B_ARP);
+        tap_key(7); press(B_ARP); tap_key(11); press(B_HOME);
     }
-    tap_key(7); hold(B_LFO);
+    tap_key(7); press(B_ARP);
     v=spt_sw_ver[1]; tap_key(11);
     bad+=check("full group pool keeps all existing groups",v==spt_sw_ver[1] && !cp_get(1)->locked &&
         cp_get(1)->groups.used==CP_GROUPS);
-    press(B_HOME); clear_all(); harmony=(hm_song){0};
+    hold(B_HOME); clear_all(); harmony=(hm_song){0};
     return bad;
 }
 
 static void map_home(int index,int select)
 {
     btn_down(B_EDIT); frame();
-    if (select) turn(EN_SELECT,select);
+    if (select) turn(cp.page==CP_RHYTHM ? EN_PRESET : EN_SELECT,select);
     turn(EN_K1+index,1);
     btn_up(B_EDIT); frame();
 }
@@ -955,6 +960,13 @@ static int home_controls(void)
     bad+=check("EDIT and K1 assigns LPF without deleting, changing type or reloading",
         cp_get(0)->pins.key[0]==pin_id(0,0,PIN_AMOUNT) && cp_get(0)->row[0].ops[0].type==CP_LPF &&
         ver==spt_sw_ver[0] && has(spt_source(0)," home="));
+    int fader=TSEL->p[P_LEVEL];
+    press(B_GLO); turn(EN_K1,1);
+    int cutoff=cp_get(0)->row->ops[0].amount;
+    turn(EN_ALGO,1); turn(EN_K1,1); turn(EN_ALGO,-1);
+    bad+=check("mixer knobs address the selected track's pins independently of level",
+        cutoff==cp_default[CP_LPF]+1 && cp_get(0)->row->ops[0].amount==cutoff && TSEL->p[P_LEVEL]==fader);
+    turn(EN_K1,-1); press(B_GLO);
     press(B_ENV); tap_key(white(8)); map_home(1,0);
     press(B_LFO);
     bad+=check("PAN starts centred with sine modulation",cp_get(0)->row[0].ops[1].type==CP_PAN &&
@@ -978,7 +990,7 @@ static int home_controls(void)
     turn(EN_K3,-3); turn(EN_K4,3);
     bad+=check("Home depth and rhythm update the pattern",cp_get(0)->motion.src[0].lo==15 && cp_get(0)->motion.src[0].hi==75 &&
         cp_get(0)->row[0].hits==3 && has(spt_source(0),"euclidRot(3,16,0)"));
-    press(B_FX); turn(EN_SELECT,-10); turn(EN_PRESET,1);
+    press(B_FX); turn(EN_SELECT,-10); move_fx(1);
     bad+=check("moving an effect carries its assignments",pin_slot(cp_get(0)->pins.key[0])==1 &&
         pin_slot(cp_get(0)->pins.key[1])==0 && pin_slot(cp_get(0)->pins.key[2])==0);
     hold(B_EDIT);
@@ -1158,23 +1170,28 @@ static int direct_controls(void)
         cp_button()==B_FX && !ui.ly && !ui.lock);
     press(B_ARP); tap_key(7); press(B_SEQ); press(B_SEQ);
     bad+=check("SEQ stays in Rhythm on a second tap",cp.page==CP_RHYTHM && cp_button()==B_SEQ);
+    int before=spt_sw_ver[0];
+    turn(EN_SELECT,4); press(B_LFO); press(B_ENV);
+    bad+=check("retired SEQ controls leave source alone",before==spt_sw_ver[0] && !cp.timing);
     press(B_FX); tap_key(white(8));
     int version=spt_sw_ver[0];
     press(B_FX);
-    bad+=check("FX again opens the overview without a latch",cp.overview && !ui.lock && !ui.layer);
-    press(B_FX);
-    bad+=check("FX again shows detail at the selected tap",!cp.overview && cp.slot==0 && cp.page==CP_CHAIN);
+    bad+=check("pressing FX stays in detail",!cp.overview);
+    turn(EN_PRESET,1);
+    bad+=check("PRESETS right opens the overview",cp.overview && !ui.lock && !ui.layer);
+    turn(EN_PRESET,-1);
+    bad+=check("PRESETS left shows detail at the selected tap",!cp.overview && cp.slot==0 && cp.page==CP_CHAIN);
     btn_down(B_FX); frame();
     bad+=check("a short FX press does not mute other parts",!perf_solo);
     frames(720);
-    bad+=check("a held FX solos without leaving detail",perf_solo==1 && !cp.overview);
+    bad+=check("holding FX in detail leaves the mix alone",!perf_solo && !cp.overview);
     btn_up(B_FX); frame();
     bad+=check("release clears solo without triggering tap",!perf_solo && !drum_solo_mask && !cp.overview);
     press(B_SCL);
     bad+=check("SCL opens Chords directly from FX",cp.page==CP_HARMONY && !hm_scales && cp_button()==B_SCL);
     press(B_SCL);
     bad+=check("SCL again opens Scales",hm_scales && cp.page==CP_HARMONY);
-    press(B_ARP); hold(B_LFO);
+    press(B_ARP); press(B_ARP);
     int cursor=cp.cursor;
     btn_down(B_SCL); frames(720);
     turn(EN_K2,2);
@@ -1182,7 +1199,7 @@ static int direct_controls(void)
     btn_up(B_SCL); frame();
     bad+=check("follow preserves note cursor, group and pattern",cp.page==CP_NOTES && cp.cursor==cursor &&
         zoom.depth==1 && version==spt_sw_ver[0] && !nav.held);
-    press(B_ARP);
+    press(B_HOME);
     int bpm=song.g[G_BPM];
     btn_down(B_GLO); frame(); turn(EN_SELECT,1); btn_up(B_GLO); frame();
     bad+=check("GLO plus SELECT sets tempo in Notes",song.g[G_BPM]>bpm && cp.page==CP_NOTES && cp.cursor==cursor);
@@ -1195,21 +1212,20 @@ static int direct_controls(void)
     int ok=1;
     for (int j=0;j<NTRK;j++) {
         if (j) turn(EN_ALGO,1);
-        for (int k=0;k<4;k++) {
-            int before[NTRK],target=j+k;
-            for (int t=0;t<NTRK;t++) before[t]=trk[t].p[P_LEVEL];
-            int pan=TSEL->p[P_PAN], rev=TSEL->p[P_REV], ins=TSEL->p[P_ITYPE];
-            turn(EN_K1+k,target<NTRK && before[target] ? -1 : 1);
-            for (int t=0;t<NTRK;t++) ok&=(before[t]!=trk[t].p[P_LEVEL])==(target==t);
-            ok&=song.sel==j && pan==TSEL->p[P_PAN] && rev==TSEL->p[P_REV] && ins==TSEL->p[P_ITYPE];
-        }
+        int before[NTRK];
+        for (int t=0;t<NTRK;t++) before[t]=trk[t].p[P_LEVEL];
+        for (int k=0;k<4;k++) turn(EN_K1+k,1);
+        for (int t=0;t<NTRK;t++) ok&=before[t]==trk[t].p[P_LEVEL];
+        turn(EN_PRESET,before[j] ? -1 : 1);
+        for (int t=0;t<NTRK;t++) ok&=(before[t]!=trk[t].p[P_LEVEL])==(j==t);
+        ok&=song.sel==j;
     }
-    bad+=check("K1 follows ALGO across all parts, K2-K4 move right and stop at T6",ok && song.sel==5);
+    bad+=check("ALGO selects one of six faders, only PRESETS moves it",ok && song.sel==5);
     turn(EN_ALGO,-4);
     int first=trk[0].p[P_LEVEL],second=trk[1].p[P_LEVEL];
     press(B_REC);
-    turn(EN_K1,second ? -1 : 1);
-    bad+=check("returning to muted T2, K1 changes T2 without unmuting or touching T1",
+    turn(EN_PRESET,second ? -1 : 1);
+    bad+=check("returning to muted T2, PRESETS changes T2 without unmuting or touching T1",
                song.sel==1 && trk[1].p[P_MUTE] && second!=trk[1].p[P_LEVEL] && first==trk[0].p[P_LEVEL]);
     press(B_REC);
     turn(EN_ALGO,-1);
@@ -1228,9 +1244,9 @@ static int direct_controls(void)
     bad+=check("OCT selects INT USB TRS, external clock ignores SELECT",ok && !song.g[G_CLOCK]);
     press(B_GLO);
     bad+=check("GLO returns to the untouched note position",cp.page==CP_NOTES && cp.cursor==cursor && version==spt_sw_ver[0]);
-    hold(B_LFO); press(B_GLO); press(B_GLO);
+    press(B_ARP); press(B_GLO); press(B_GLO);
     bad+=check("a mixer visit preserves the note group",cp.page==CP_NOTES && zoom.depth==1);
-    press(B_HOME); press(B_GLO);
+    hold(B_HOME); press(B_GLO);
     bad+=check("GLO from Home is the same mixer",cp.page==CP_MIX && !ui.ly && !ui.lock && kb_lock);
     turn(EN_ALGO,3);
     int lanes=drum_mute[3], kit=trk[3].p[P_MUTE];
@@ -1294,7 +1310,7 @@ static int native_tools(void)
     press(B_SEQ);
     char copy[SPT_CODE_MAX+1];
     for (int g=GEN_GATE;g<GEN_COUNT;g++) {
-        press(B_ENV);
+        press(B_OCTUP);
         p=cp_get(0);
         bad+=check(gen_names[g],!p->locked && p->row[0].gen==g && p->row[0].len==5);
         strcpy(copy,spt_source(0));
@@ -1364,19 +1380,34 @@ static int native_rib(void)
         {57,61,58,55,59,59,58,62,62,60,61,53,59,56,56,56}
     };
     int bad=0;
+    home_with(NULL); stop_transport(); harmony=(hm_song){0};
+    turn(EN_ALGO,-6); press(B_ARP); press(B_REC); press(B_REC); tap_key(7);
+    press(B_SEQ); turn(EN_PRESET,1); turn(EN_K1,29);
+    const cp_track *phrase=cp_get(0);
+    int aligned=phrase->row->len==32 && cp_cycles(phrase->row)==2;
+    for (int i=0;i<32;i++) aligned &= arp_rest(&phrase->cells[i])==(i!=2);
+    turn(EN_K2,1);
+    bad+=check("3 written positions plus 29 rests give 32, BARS changes duration only",
+        aligned && cp_get(0)->row->len==32 && cp_cycles(cp_get(0)->row)==1);
+    turn(EN_K2,1); turn(EN_PRESET,-1); press(B_OCTDN); turn(EN_K3,13); press(B_HOME);
+    phrase=cp_get(0);
+    bad+=check("RIB 29 keeps 32 written positions across two bars",
+        phrase->row->gen==GEN_RIB && gen_steps(phrase->row)==29 && phrase->row->len==32 && cp_cycles(phrase->row)==2);
+    clear_all();
     home_with(acid); stop_transport(); harmony=(hm_song){0};
     cp_pins pins=cp_get(0)->pins;
-    press(B_SEQ); press(B_LFO); press(B_ENV);
+    press(B_SEQ); press(B_OCTDN);
     cp_track *p=cp_get(0);
-    bad+=check("SEQ LFO ENV selects live RIB with the Acid source and four FX",
+    bad+=check("SEQ OCT- selects live RIB with the Acid source and four FX",
         !p->locked && p->row->gen==GEN_RIB && p->row->len==16 && cp_count(p->row)==4 &&
         !spt_part[0].slider_count && has(spt_source(0),"note(irand(10).add(-7).seg(16).add(60)).rib(46,1)"));
-    press(B_REC); map_home(1,0); press(B_HOME); frames(64);
-    bad+=check("RIB owns Home without printing or overwriting pins",
-        card_is(0,"RANGE|10") && card_is(1,"SHIFT|-7") && card_is(2,"STEPS|16") &&
-        card_is(3,"CYCLE|46") && !memcmp(&cp_get(0)->pins,&pins,sizeof pins) &&
+    press(B_REC); press(B_HOME); frames(64);
+    bad+=check("RIB leaves the four existing Home assignments playable",
+        card_is(0,"ACID ENV|39") && card_is(1,"DRIVE|1") && card_is(2,"DUCK|80") &&
+        card_is(3,"VOL|66") && !memcmp(&cp_get(0)->pins,&pins,sizeof pins) &&
         !memcmp(gen_rib_preview(cp_get(0)->row),expected[0],16));
 
+    press(B_SEQ);
     int32_t audio[2*CTL];
     uint32_t win=spt_bar()/16, change=19*win+win/2;
     ntn=now=0;
@@ -1395,11 +1426,11 @@ static int native_rib(void)
     }
     spt_stat st=spt_status(0);
     bad+=check("K4 switches 46 to 47 next window and repeats the new cycle",
-        ok && count==48 && !st.dropped && !*st.msg && card_is(3,"CYCLE|47") &&
+        ok && count==48 && !st.dropped && !*st.msg && cp_get(0)->row->knob[3]==47 &&
         !memcmp(gen_rib_preview(cp_get(0)->row),expected[1],16));
 
     for (int i=0;i<4;i++) turn(EN_K1+i,-128);
-    bad+=check("Home clamps all RIB minima including signed SHIFT and cycle zero",
+    bad+=check("SEQ clamps all RIB minima including signed SHIFT and cycle zero",
         has(spt_source(0),"note(irand(1).add(-9).seg(1).add(60)).rib(0,1)"));
     press(B_SEQ);
     for (int i=0;i<4;i++) turn(EN_K1+i,128);
@@ -1412,7 +1443,7 @@ static int native_rib(void)
         ok && has(spt_source(0),"note(irand(15).add(0).seg(32).add(60)).rib(127,1)"));
 
     press(B_ARP); turn(EN_SELECT,-32); turn(EN_K1,1);
-    press(B_FX); turn(EN_SELECT,-32); turn(EN_K2,1); map_home(3,0);
+    press(B_FX); turn(EN_SELECT,-32); turn(EN_K2,1);
     char saved[SPT_CODE_MAX+1];
     strcpy(saved,spt_source(0)); spt_clear(0);
     int failed=load(0,saved);
@@ -1423,13 +1454,15 @@ static int native_rib(void)
     char *suffix=strstr(saved,".rib(127,1)");
     if (suffix) suffix[7]='6';
     bad+=check("panel decoder rejects a mismatched RIB expression",suffix && !cp_accept(0,saved,strlen(saved)));
-    press(B_SEQ); press(B_ENV); press(B_HOME); frames(64);
+    press(B_SEQ); press(B_OCTUP); press(B_HOME); frames(64);
     bad+=check("leaving RIB restores edited notes and all original Home controls",
         has(spt_source(0),"note(\"56 62 53") && card_is(0,"ACID ENV|40") && card_is(1,"DRIVE|1") &&
         card_is(2,"DUCK|80") && card_is(3,"VOL|66"));
     turn(EN_K1,1);
     bad+=check("restored K1 changes the Acid envelope",cp_get(0)->row->ops[0].amount==41);
-    turn(EN_ALGO,3); press(B_SEQ); press(B_ENV); press(B_LFO); press(B_ENV);
+    press(B_SEQ); turn(EN_ALGO,3); tap_key(black(0)); press(B_OCTDN);
+    bad+=check("last drum generator is STRUCT",cp_get(3)->row->gen==GEN_STRUCT);
+    press(B_OCTUP);
     bad+=check("drum lanes skip RIB after STRUCT",cp_get(3)->drum && !cp_get(3)->row->gen);
     press(B_HOME); home_with(NULL); stop_transport();
     return bad;
@@ -1446,7 +1479,7 @@ static int continuous_pitch(void)
     t->p[P_ED_PIT]=t->p[P_LD_PIT]=t->p[P_GLIDE]=0;
     t->p[P_E0]=0;t->p[P_MUTE]=0;
     press(B_ARP);tap_key(7);
-    press(B_SEQ);turn(EN_SELECT,32);
+    press(B_SEQ);turn(EN_PRESET,1);turn(EN_K2,32);
     press(B_FX);tap_key(black(1));
     press(B_ENV);tap_key(white(CP_DETUNE-CP_CRUSH));turn(EN_K2,8);
     tap_key(black(2));turn(EN_K2,-15);
@@ -1598,6 +1631,19 @@ static int oscillator_effects(void)
     bad+=check("MIX zero still renders two wings around the root plus a centre",
         v->ph[0]==CTL*cents_inc(960,-25,0) && v->ph[1]==CTL*cents_inc(960,25,0) &&
         v->ph[2]==CTL*m.inc && t->p[P_E1]==12 && !t->p[P_E2]);
+    /* ANGLE T3 uses SUPER and 100 ct DETUNE. Compare actual PCM from
+     * identical oscillator and filter state, including bypass of UNISON. */
+    int32_t pcm[4][CTL]={{0}};
+    t->p[P_E0]=AW_SUPER;
+    for (int n=0;n<4;n++) {
+        voice_t copy=*v;
+        copy.hit_fx=(hit_fx_t){.unison=n,.detune=101};
+        analog_render(t,&copy,pcm[n],CTL,&m);
+    }
+    bad+=check("SUPER compares equal for DETUNE alone and UNISON 3, distinct for 1 and 2",
+        !memcmp(pcm[0],pcm[3],sizeof buf) && memcmp(pcm[1],pcm[2],sizeof buf) &&
+        memcmp(pcm[1],pcm[3],sizeof buf) && memcmp(pcm[2],pcm[3],sizeof buf));
+    t->p[P_E0]=1;
     /* Follow the centre oscillator through one held note. Its phase
      * increment changes with vibrato while the detune width stays latched. */
     uint32_t step[3];
@@ -1695,20 +1741,21 @@ static int native_fx_audio(void)
     press(B_HOME);home_with(NULL);stop_transport();
     turn(EN_ALGO,-6);press(B_ARP);tap_key(0);press(B_FX);
     press(B_ENV);tap_key(white(CP_DUCK-CP_CRUSH));
-    btn_down(B_LFO);frame();turn(EN_K1,-6);turn(EN_K1,3);turn(EN_K2,-10);turn(EN_K2,1);btn_up(B_LFO);frame();
+    btn_down(B_LFO);frame();turn(EN_K1,-6);turn(EN_K1,3);turn(EN_K2,-10);turn(EN_K2,1);turn(EN_K4,1);btn_up(B_LFO);frame();
     int32_t audio[2*CTL], in[CTL], dst[CTL]={0};
     press(B_PLAY);mix_block(audio,CTL);
     ok=pfx_type(pfx_active[0].op[0][0])==CP_DUCK && pfx_active[0].op[0][0].motion==28;
-    for (int j=0;j<4;j++) {
+    for (int j=0;j<5;j++) {
         if (j==0) duck_hit(&trk[3],42);
         if (j==1) { drum_mute[3]|=1;duck_hit(&trk[3],36);drum_mute[3]&=~1; }
         if (j==2) duck_hit(&trk[3],36);
-        if (j==3) duck_clock+=FS*160/1000;
+        if (j>=3) duck_clock+=FS*120/1000;
         for (int i=0;i<CTL;i++) { in[i]=10000;dst[i]=0; }
         pfx_voice(0,0,0,in,dst,CTL);
-        ok &= j==2 ? dst[CTL-1]>=1990 && dst[CTL-1]<2050 : dst[CTL-1]==10000;
+        ok &= j==2 ? dst[CTL-1]>=1990 && dst[CTL-1]<2050 :
+              j==3 ? dst[CTL-1]>=5990 && dst[CTL-1]<6050 : dst[CTL-1]==10000;
     }
-    bad+=check("DUCK ignores hat and muted kick, dips on kick, fully recovers at 160 ms",ok);
+    bad+=check("DUCK ignores hat and muted kick, 80% dip on kick, 60% gain at 120 ms, full gain at 240 ms",ok);
     press(B_PLAY);mix_block(audio,CTL);
     press(B_EDIT);press(B_ENV);tap_key(white(CP_ACID-CP_CRUSH));
     press(B_PLAY);mix_block(audio,CTL);
@@ -1721,52 +1768,53 @@ static int native_fx_audio(void)
 }
 
 
-static int group_after_playing(void)
+static int direct_step_edit(void)
 {
     int bad=0;
     home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
     harmony=(hm_song){0}; song.octave=0;
     press(B_ARP);
     tap_key(7); press(B_LFO);
-    bad+=check("tap with only one note stays on the main grid",!zoom.depth && !wrap.count);
+    bad+=check("LFO leaves note grouping alone",!zoom.depth && !wrap.count);
     tap_key(9); tap_key(11); tap_key(12);
     char saved[SPT_CODE_MAX+1];
     strcpy(saved,spt_source(0));
     int version=spt_sw_ver[0];
-    press(B_LFO); turn(EN_K2,20); turn(EN_K1,3);
-    bad+=check("group preview only selects written steps",wrap.count==4 && wrap.mode==CG_STACK &&
-        !zoom.depth && spt_sw_ver[0]==version && !strcmp(saved,spt_source(0)));
-    press(B_EDIT);
-    bad+=check("cancel preserves cursor and notes",!wrap.count && cp.cursor==3 &&
-        cp.append && !strcmp(saved,spt_source(0)));
-    turn(EN_SELECT,-1);
-    press(B_ENV); turn(EN_K1,1); turn(EN_K3,1); turn(EN_K4,-2); tap_key(14);
-    bad+=check("accept with a key inserts before the following note",!wrap.count &&
-        !cp_get(0)->locked && cp.cursor==2 && has(spt_source(0),"60 [62|64]@2?0.2 67 65"));
-    hold(B_SAVE);
-    bad+=check("undo restores the group and continuation in one edit",!strcmp(saved,spt_source(0)));
-    turn(EN_SELECT,6);
-    press(B_LFO); turn(EN_K1,3); press(B_LFO);
-    bad+=check("group from + makes the final pair simultaneous",has(spt_source(0),"60 62 [64,65]"));
-    press(B_ENV); press(B_LFO); press(B_LFO); press(B_LFO);
-    bad+=check("successive wraps use whole groups",has(spt_source(0),"[60 < 62 [64,65]>]"));
-    tap_key(14); strcpy(saved,spt_source(0));
-    press(B_LFO); press(B_LFO);
-    bad+=check("fourth level refused with source untouched",wrap.count==2 && !strcmp(saved,spt_source(0)));
-    press(B_EDIT); turn(EN_SELECT,-1); hold(B_LFO);
-    bad+=check("hold inspects the existing group",zoom.depth==1 && !wrap.count);
+    turn(EN_SELECT,-2); press(B_ARP); turn(EN_PRESET,1);
+    bad+=check("tap ARP opens just the selected step and mode alone allocates nothing",
+        zoom.depth==1 && zoom.mode==CG_STACK && cp.cursor==1 && !wrap.count &&
+        spt_sw_ver[0]==version && !strcmp(saved,spt_source(0)));
+    press(B_HOME);
+    bad+=check("HOME returns to the same step without changing the source",
+        !zoom.depth && cp.page==CP_NOTES && cp.cursor==1 && spt_sw_ver[0]==version);
+    turn(EN_K3,1); press(B_ARP); tap_key(14); tap_key(16);
+    bad+=check("new members share the original step weight and preserve neighbours",
+        has(spt_source(0),"60 [62 67 69]@2 64 65") && cp_get(0)->row->len==4);
+    turn(EN_PRESET,-1);
+    bad+=check("PRESETS changes an existing group immediately",
+        zoom.mode==CG_RANDOM && has(spt_source(0),"60 [62|67|69]@2 64 65"));
+    turn(EN_SELECT,-1); press(B_ARP); turn(EN_PRESET,1); tap_key(19);
+    bad+=check("tap ARP nests a stack inside a random step",
+        zoom.depth==2 && has(spt_source(0),"60 [62|[67,72]|69]@2 64 65"));
+    press(B_HOME);
+    bad+=check("HOME restores the parent mode and exact member",zoom.depth==1 &&
+        zoom.at[0]==1 && zoom.mode==CG_RANDOM);
+    turn(EN_SELECT,1); tap_key(7); press(B_EDIT); press(B_EDIT);
+    bad+=check("a single remaining member inherits its step's duration",
+        !cp_get(0)->groups.used && has(spt_source(0),"60 62@2 64 65"));
+    tap_key(14); press(B_ARP); hold(B_HOME);
+    bad+=check("holding HOME exits all levels without opening a second page",
+        !cp.page && !zoom.depth && ui.home && has(spt_source(0),"60 [62 67]@2 64 65"));
     press(B_ARP); turn(EN_ALGO,3);
-    tap_key(white(8)); tap_key(white(2)); tap_key(white(3));
-    press(B_LFO); press(B_LFO);
+    tap_key(white(8)); tap_key(white(3)); tap_key(white(2));
+    press(B_ARP); tap_key(white(7)); press(B_HOME);
     cp_track *kit=cp_get(3);
     const cp_row *row=&kit->row[cp.lane];
     const cp_cell *c=kit->cells+row->start;
-    bad+=check("grouped drum hits leave the grid and later hits in place",kit->drum && row->len==16 &&
-        c[2].group && !c[3].note && c[8].note && cp.cursor==2);
-    press(B_ENV); press(B_EDIT);
-    bad+=check("drum cancel does not delete the roll",!wrap.count && cp_get(3)->groups.used==1);
-    press(B_ENV); turn(EN_ALGO,-2);
-    bad+=check("changing track clears a pending selection",!wrap.count && song.sel==1);
+    bad+=check("a drum roll occupies only the selected pad",kit->drum && row->len==16 &&
+        c[2].group && c[3].note && c[8].note && cp.cursor==2);
+    press(B_ARP); turn(EN_ALGO,-2);
+    bad+=check("changing track leaves step detail",!zoom.depth && song.sel==1);
     tap_key(7); press(B_FX); press(B_ENV); tap_key(white(9));
     btn_down(B_LFO); frame(); turn(EN_K1,8); btn_up(B_LFO); frame();
     tap_key(0); tap_key(26); tap_key(13);
@@ -1786,9 +1834,9 @@ static int group_after_playing(void)
     bad+=check("fourth value group refused before changing the pattern",wrap.count==2 &&
         !strcmp(saved,spt_source(1)));
     press(B_EDIT); press(B_FX); turn(EN_ALGO,1); press(B_ARP);
-    tap_key(7); tap_key(9); tap_key(11); press(B_LFO); press(B_REC);
-    bad+=check("confirm with REC closes the split and adds a rest",
-        !wrap.count && has(spt_source(2),"60 [62 64] ~"));
+    tap_key(7); tap_key(9); press(B_ARP); tap_key(11); press(B_HOME); press(B_REC);
+    bad+=check("back then REC continues after the edited step",
+        !zoom.depth && has(spt_source(2),"60 [62 64] ~"));
     press(B_HOME);
     return bad;
 }
@@ -1805,14 +1853,13 @@ static int structured_lead(void)
     song.octave=0;
     press(B_ARP);
     tap_key(7); turn(EN_K3,1);                           /* 0@2 */
-    tap_key(0); tap_key(2); tap_key(5);
-    press(B_LFO); press(B_LFO);                          /* [-5 -2] */
-    press(B_ENV); turn(EN_K3,2); press(B_LFO);           /* <-7 [-5 -2]>@3 */
-    tap_key(7); tap_key(4); tap_key(9); tap_key(8);
-    press(B_ENV); turn(EN_K2,2); turn(EN_K3,2); press(B_LFO); /* <0 -3 2 1>@3 */
+    tap_key(0); press(B_ARP); turn(EN_PRESET,2); tap_key(2);
+    press(B_ARP); tap_key(5); press(B_HOME); press(B_HOME); turn(EN_K3,2);
+    tap_key(7); press(B_ARP); turn(EN_PRESET,2);
+    tap_key(4); tap_key(9); tap_key(8); press(B_HOME); turn(EN_K3,2);
     bad+=check("three weighted steps keep nested alternatives",cp_get(0)->row[0].len==3 &&
         has(spt_source(0),"60@2 < 53 [55 58]>@3 < 60 57 62 61>@3"));
-    press(B_SEQ); press(B_LFO);
+    press(B_SEQ); press(B_OCTDN); press(B_OCTDN);
     bad+=check("STRUCT samples the original melody and holds between hits",
         has(spt_source(0),".struct(\"1 1@2 1 1@2 1 1@3 1@2 1 1 1 1\").legato(.7)"));
     press(B_FX); tap_key(black(0)); turn(EN_K2,7);
@@ -1857,7 +1904,7 @@ static int structured_lead(void)
     press(B_LFO);
     bad+=check("bypass keeps custom gate and three editable steps",!has(spt_source(0),".struct(") &&
         cp_get(0)->row[0].len==3 && cp_get(0)->row[0].gate_off);
-    press(B_LFO); press(B_REC); turn(EN_SELECT,2);
+    press(B_LFO); press(B_REC); turn(EN_PRESET,1); turn(EN_K2,2); turn(EN_PRESET,-1);
     bad+=check("reset restores SWITCH and gate clock stays independent",has(spt_source(0),".slow(2).struct(\"1 1@2"));
     turn(EN_K1,5);
     sp_event ev[8]; sp_error err;
@@ -1874,7 +1921,7 @@ static int structured_lead(void)
     int n=sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err);
     bad+=check("negative static ADD works without Harmony",n==1 && ev[0].note==55);
     press(B_LFO); tap_key(7); tap_key(9); turn(EN_K4,-1); press(B_FX);
-    press(B_SEQ); press(B_LFO); turn(EN_K1,1); turn(EN_K3,-12);
+    press(B_SEQ); press(B_OCTDN); press(B_OCTDN); turn(EN_K1,1); turn(EN_K3,-12);
     n=sp_query(&spt_part[0],spt_at(0),spt_at(16),ev,8,&err);
     bad+=check("two offset steps per bar are sampled by four gates",n==4 &&
         ev[0].note==55 && ev[1].note==55 && ev[2].note==57 && ev[3].note==57);
@@ -1898,7 +1945,7 @@ static int clear_patterns(void)
     /* SWITCH T2 has only a clap, while the initial selection is kick. */
     tap_key(black(2)); tap_key(white(4)); tap_key(white(12));
     press(B_SEQ); map_home(0,0); press(B_ARP);
-    tap_key(black(0)); press(B_ARP);
+    tap_key(black(0)); hold(B_ARP);
     strcpy(saved,spt_source(1));
     press(B_EDIT);
     bad+=check("T2 offers kit clear from an empty kick lane",cp.page==CP_LIST && cp.clear &&
@@ -1913,9 +1960,12 @@ static int clear_patterns(void)
     bad+=check("one undo restores the clap and Home assignment",!strcmp(saved,spt_source(1)));
     press(B_ARP); hold(B_EDIT);
     bad+=check("empty lane hold gives feedback",!cp.clear && !strcmp(cp.notice,"LANE EMPTY"));
-    tap_key(white(0)); tap_key(white(4)); press(B_EDIT);
+    tap_key(white(0)); tap_key(white(4)); press(B_EDIT); turn(EN_PRESET,1);
+    bad+=check("short EDIT and PRESETS leave the drum grid intact",cp_get(1)->row[0].len==16 &&
+        cp_get(1)->cells[cp_get(1)->row[0].start+4].note);
+    press(B_REC);
     cp_track *p=cp_get(1);
-    bad+=check("short EDIT deletes one hit",!cp.clear && p->cells[p->row[0].start].note &&
+    bad+=check("REC clears one hit",!cp.clear && p->cells[p->row[0].start].note &&
         !p->cells[p->row[0].start+4].note);
     tap_key(black(2)); strcpy(saved,spt_source(1));
     hold(B_EDIT);
@@ -1928,7 +1978,7 @@ static int clear_patterns(void)
         p->row[0].len && !p->row[2].len && !p->pins.key[0]);
     hold(B_SAVE);
     bad+=check("undo lane clear restores both patterns",!strcmp(saved,spt_source(1)));
-    press(B_ARP); press(B_EDIT); press(B_OCTUP);
+    hold(B_ARP); press(B_EDIT); press(B_OCTUP);
     bad+=check("one confirmation clears multiple lanes",!spt_len[1] && !cp_get(1)->used);
     press(B_EDIT);
     bad+=check("empty kit gives feedback",!cp.clear && !strcmp(cp.notice,"KIT EMPTY"));
@@ -1939,6 +1989,126 @@ static int clear_patterns(void)
     bad+=check("stale confirmation leaves a clean editor",!cp.clear &&
         !cp_get(0)->used && !cp_get(0)->pins.key[0]);
     press(B_HOME); clear_all();
+    return bad;
+}
+
+static int weighted_source(void)
+{
+    int bad=0;
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    harmony=(hm_song){0}; song.octave=0;
+    press(B_ARP);
+    tap_key(7); tap_key(9); tap_key(11);
+    int version=spt_sw_ver[0];
+    turn(EN_PRESET,1); press(B_LFO); press(B_ENV);
+    bad+=check("old note shortcuts cannot add alternates or groups",!wrap.count &&
+        !zoom.depth && version==spt_sw_ver[0]);
+    turn(EN_SELECT,-2); turn(EN_K3,1);
+    sp_event e[8];
+    sp_error err;
+    int n=sp_query(&spt_part[0],spt_at(0),spt_at(16),e,8,&err);
+    bad+=check("weight two holds one onset for half the phrase",
+        has(spt_source(0),"60@2 62 64") && n==3 && !e[0].begin.num &&
+        2*e[0].end.num==e[0].end.den && 2*e[1].begin.num==e[1].begin.den &&
+        4*e[2].begin.num==3*e[2].begin.den);
+    turn(EN_K2,1);
+    n=sp_query(&spt_part[0],spt_at(0),spt_at(16),e,8,&err);
+    bad+=check("repeat two retriggers within the weighted span",n==4 &&
+        4*e[1].begin.num==e[1].begin.den && 2*e[2].begin.num==e[2].begin.den);
+    turn(EN_K2,-1); press(B_REC);
+    n=sp_query(&spt_part[0],spt_at(0),spt_at(16),e,8,&err);
+    bad+=check("replacing a note with a rest preserves its span",
+        has(spt_source(0),"~@2 62 64") && n==2 && 2*e[0].begin.num==e[0].begin.den);
+    turn(EN_K3,1);
+    char saved[SPT_CODE_MAX+1];
+    strcpy(saved,spt_source(0)); spt_clear(0);
+    int failed=load(0,saved);
+    n=sp_query(&spt_part[0],spt_at(0),spt_at(16),e,8,&err);
+    bad+=check("edited rest weight survives panel reload",!failed && !cp_get(0)->locked &&
+        cp_get(0)->cells[0].weight==2 && n==2 && 5*e[0].begin.num==3*e[0].begin.den);
+    press(B_SEQ); turn(EN_PRESET,1); turn(EN_K2,2);
+    press(B_ARP); turn(EN_SELECT,-4); turn(EN_SELECT,1);
+    bad+=check("audition locates the second bar after a weighted rest",
+        cp.cursor==1 && cp_work.row.cycles==2 && cp_source_bar(&cp_work.row)==1);
+    hold(B_ARP); turn(EN_SELECT,1);
+    bad+=check("SELECT no longer duplicates ALGO in Instruments",cp.page==CP_LIST && !song.sel);
+    press(B_HOME);
+    return bad;
+}
+
+static int compressed_rests(void)
+{
+    int bad=0;
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    harmony=(hm_song){0}; song.octave=0;
+    press(B_ARP);
+    /* Each block has 22 pixels of usable width inside the cursor. */
+    int fit=1;
+    for (int n=2;n<CP_CAP;n++) {
+        int32_t ink[4];
+        char count[8];
+        fmt_int(count,n);
+        text_ink(n<100 ? &AF_M : &AF_S,count,ink);
+        if (ink[2]-ink[0]>22 || ink[2]<=ink[0]) fit=0;
+    }
+    bad+=check("all folded counts fit inside the selection border",fit);
+    tap_key(7);
+    for (int i=0;i<6;i++) press(B_REC);
+    /* The second block is a trailing plus, then a numbered gap.
+     * The diagonal starts at x+4 in the upper and lower bands. */
+    frames(64);
+    uint16_t stripe=host_screen[88*240+41];
+    bad+=check("a folded tail has stripes around its plus",
+        stripe!=host_screen[88*240+42] && stripe==host_screen[113*240+41] &&
+        host_screen[98*240+50]!=host_screen[98*240+43]);
+    tap_key(14);
+    int before=spt_sw_ver[0];
+    turn(EN_SELECT,-1);
+    frames(64);
+    bad+=check("the rest count keeps both stripes and the plain append slot stays clear",
+        host_screen[88*240+41]==stripe && host_screen[113*240+41]==stripe &&
+        host_screen[88*240+97]==host_screen[88*240+98]);
+    bad+=check("six rests form one block starting after the first note",cp.cursor==1);
+    turn(EN_SELECT,-1); turn(EN_SELECT,2);
+    bad+=check("two turns cross one note and a whole gap",cp.cursor==7);
+    turn(EN_SELECT,-1); press(B_ARP);
+    turn(EN_SELECT,2);
+    frames(64);
+    bad+=check("expanded single rests have no stripes",
+        host_screen[88*240+41]==host_screen[88*240+42] &&
+        host_screen[113*240+41]==host_screen[113*240+42]);
+    bad+=check("gap drill-down addresses original positions without rewriting the pattern",
+        zoom.lo==1 && zoom.end==7 && cp.cursor==3 && before==spt_sw_ver[0]);
+    tap_key(11);
+    sp_event e[8]; sp_error err;
+    int n=sp_query(&spt_part[0],spt_at(0),spt_at(16),e,8,&err);
+    bad+=check("inserting E splits the gap into two and three rests, G stays at 7/8",
+        has(spt_source(0),"60 ~ ~ 64 ~ ~ ~ 67") && n==3 &&
+        8*e[1].begin.num==3*e[1].begin.den && 8*e[2].begin.num==7*e[2].begin.den);
+    press(B_ARP); tap_key(12); press(B_HOME);
+    bad+=check("step detail within a gap returns to the fixed interval",
+        !zoom.depth && zoom.end==7 && cp.cursor==3 && has(spt_source(0),"60 ~ ~ [64 65] ~ ~ ~ 67"));
+    turn(EN_SELECT,99); tap_key(9); tap_key(10);
+    bad+=check("writing at the edge cannot run into the next note",
+        cp.cursor==6 && has(spt_source(0),"[64 65] ~ ~ 62 67"));
+    press(B_EDIT); press(B_HOME);
+    bad+=check("deleting inside the gap restores silence and HOME selects its start",
+        !zoom.end && cp.cursor==4 && has(spt_source(0),"[64 65] ~ ~ ~ 67"));
+    tap_key(7);
+    bad+=check("direct entry on a compressed gap fills only its first position",
+        has(spt_source(0),"[64 65] 60 ~ ~ 67"));
+    turn(EN_SELECT,1); press(B_REC);
+    bad+=check("REC on a selected gap extends the gap",has(spt_source(0),"[64 65] 60 ~ ~ ~ 67"));
+    press(B_EDIT);
+    bad+=check("EDIT on a closed gap removes one position",has(spt_source(0),"[64 65] 60 ~ ~ 67"));
+    press(B_HOME);
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    press(B_ARP); press(B_REC); press(B_REC); press(B_REC);
+    turn(EN_SELECT,-1); press(B_ARP);
+    bad+=check("an all-rest row has one editable plus",cp.cursor==0 && zoom.end==3);
+    turn(EN_SELECT,2); tap_key(7); hold(B_HOME);
+    bad+=check("holding HOME closes a gap and preserves the written length",
+        !cp.page && !zoom.end && has(spt_source(0),"~ ~ 60"));
     return bad;
 }
 
@@ -1966,8 +2136,10 @@ int main(void)
     bad += continuous_pitch();
     bad += native_fx_audio();
     bad += clear_patterns();
-    bad += group_after_playing();
+    bad += direct_step_edit();
     bad += structured_lead();
+    bad += weighted_source();
+    bad += compressed_rests();
     printf("%s\n", bad ? "SPT UI TEST FAILED" : "spt ui tests passed");
     return bad != 0;
 }
