@@ -859,7 +859,7 @@ static void proj_fetch(uint32_t slot)
  * of a slot commit together (one commit record). A project replaces the music without its patterns
  * (project_restore_runtime: none); the copy of its slot's object, or the autosave's, that goes with it then loads
  * them: none there, or a damaged one, and the project has no pattern track (as one Felucca saved). */
-_Static_assert(SPT_STORE_MAX <= ST_LPAY_MAX, "a slot's pattern code fits its long object");
+_Static_assert(SPT_STORE_MAX == ST_LPAY_MAX, "a slot's pattern code fits its long object");
 
 /* the binding of storage object obj as stored: its bytes' CRC-32 and length ({0, 0}: none, an empty slot) */
 static spt_bind_t proj_bind(uint32_t obj)
@@ -899,7 +899,17 @@ static int spt_read_harmony(uint32_t obj,uint32_t copy,uint32_t len,uint32_t ver
 {
     uint32_t size=spt_hm_size(ver);
     memset(dst,0,sizeof *dst);
-    return !size || (!st_lread(obj,copy,len-size,(uint8_t *)dst,size) && hm_valid(dst));
+    if (!size) return 1;
+    if (ver==2 || ver==SPT_STORE_HARMONY) {
+        hm_song_v4 old={0};
+        if (st_lread(obj,copy,len-size,(uint8_t *)&old,size) || !old.n || old.n>HM_OLD_CAP) return 0;
+        for (uint32_t i=0;i<old.n;i++) if (!old.chord[i].bars || old.chord[i].bars>16) return 0;
+        dst->n=old.n; dst->tonic=old.tonic; dst->style=old.style;
+        memcpy(dst->chord,old.chord,sizeof old.chord);
+        memcpy(dst->link,old.link,ver==2 ? 4u*sizeof(hm_link) : sizeof old.link);
+        return hm_valid(dst);
+    }
+    return !st_lread(obj,copy,len-size,(uint8_t *)dst,size) && hm_valid(dst);
 }
 /* the copy of long object obj that goes with project b, the newest first, not copy `skip` (-1: none skipped): whole
  * (its commit record, CRC and head) and bound to b; *len its bytes, zero for either version of an empty head. -1: none */

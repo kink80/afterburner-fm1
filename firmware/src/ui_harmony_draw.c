@@ -16,8 +16,9 @@ static void hm_view(void)
     cv_text(8,31,&AF_M,n ? hm_styles[harmony.style].name : "CHOOSE PRESET",T_THEME);
     cv_text_r(232,21,&AF_L,N_NOTE[harmony.tonic],T_ACCENT,T_BG);
     if (n) {
-        fmt_int(b,hm_bars());
-        str_cpy(b+str_len(b),hm_bars()==1 ? " BAR" : " BARS",6);
+        int beats=hm_beat_units(&harmony), total=beats ? hm_beats() : hm_bars();
+        fmt_int(b,total);
+        str_cpy(b+str_len(b),beats ? total==1 ? " BEAT" : " BEATS" : total==1 ? " BAR" : " BARS",7);
         cv_text_in(125,33,58,&AF_S,b,T_MID,T_BG);
     }
     cv_rect(8,54,224,1,T_LINE);
@@ -32,7 +33,8 @@ static void hm_view(void)
         if (text_w(&AF_S,b)>53) cv_free_text(x+2,y+3,&AF_S,b,hot ? T_INK : T_TEXT,bg,51);
         else cv_text_in(x,y+3,55,&AF_S,b,hot ? T_INK : j<n ? T_TEXT : T_DIM,bg);
         if (j<n && harmony.chord[j].bars>1)
-            cv_rect(x+3,y+18,3*harmony.chord[j].bars,2,hot ? T_INK : T_ACCENT);
+            cv_rect(x+3,y+18,harmony.chord[j].bars>=HM_BEAT_FIRST ?
+                    2*(harmony.chord[j].bars-16) : 3*harmony.chord[j].bars,2,hot ? T_INK : T_ACCENT);
     }
     cv_blit(0,0);
     cv_begin(240,80,T_BG);
@@ -56,8 +58,8 @@ static void hm_view(void)
               n ? hm_modes[hm_mode(t)] : "ABS",T_THEME,T_BG);
     if (!drum_track(TSEL)) cv_text(131,32,&AF_S,"HOLD",T_MID);
     const char *msg=cp_message();
-    cv_free_text(8,56,&AF_S,*msg ? msg : hm_scales ? "SCL  CHORDS     HOLD  FOLLOW" :
-                 "SCL  SCALES     HOLD  FOLLOW",*msg ? T_ACCENT : T_MID,T_BG,224);
+    cv_free_text(8,56,&AF_S,*msg ? msg : "OCT+ BEATS  OCT- BARS  SCL  MODE",
+                 *msg ? T_ACCENT : T_MID,T_BG,224);
     cv_blit(0,110);
     cv_begin(240,50,T_BG);
     cp_knob(0,"ROOT",c ? hm_root(c) : "-",0);
@@ -68,7 +70,8 @@ static void hm_view(void)
         cp_knob(1,"TYPE",c ? hm_quality[c->quality] : "-",0);
         cp_knob(2,"EXT",c ? hm_ext[c->ext] : "-",0);
     }
-    cp_knob(3,"BARS",c ? 0 : "-",c ? c->bars : 0);
+    cp_knob(3,c && c->bars>=HM_BEAT_FIRST ? "BEATS" : "BARS",c ? 0 : "-",
+            c ? c->bars>=HM_BEAT_FIRST ? c->bars-16 : c->bars : 0);
     cv_blit(0,190);
 }
 

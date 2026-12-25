@@ -4,6 +4,8 @@
 
 **A six-part Strudel groovebox for the M-VAVE FM-1.** Build a beat, give a bass line its own loop length and let a melody follow changing chords. The whole arrangement runs on the instrument.
 
+**New in 0.9.1:** Harmony can change on a beat within a bar. A project can hold up to 48 chords, each lasting 1–15 beats or 1–16 bars. [See the Harmony controls](docs/DEVICE.md#global-harmony).
+
 **[▶ Play AFTERBURNER in your browser](https://kink80.github.io/afterburner-fm1/)** · [Open a blank Studio](https://kink80.github.io/afterburner-fm1/?studio)
 
 Press **Play ANGLE** to hear the demo. Tap **SEQ** on T2 and drag **KNOB 4** up one step to change the Acid loop. The demo and Studio keep separate local saves. No hardware connection is needed.

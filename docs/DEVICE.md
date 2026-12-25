@@ -1,7 +1,7 @@
 # AFTERBURNER on the M-VAVE FM-1
 
-AFTERBURNER 0.9.0 retains the s19 project layout. Look for `FM-1_681019` in the
-updater and `AFTERBURNER v0.9.0-s27` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
+AFTERBURNER 0.9.1 retains the s19 project layout. Look for `FM-1_681019` in the
+updater and `AFTERBURNER v0.9.1-s28` in editor INFO. The MIDI port advertises `FM-1 AFTERBURNER`.
 On macOS it may still appear as `Felucca`. Check the updater and editor IDs.
 This release is based on Felucca 1.6.1.
 
@@ -39,16 +39,16 @@ This release is based on Felucca 1.6.1.
 
 ## Install over USB
 
-Download **afterburner-0.9.0-source.tar.gz**, **afterburner-0.9.0.fwsc** and **SHA256SUMS**
-from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.9.0).
+Download **afterburner-0.9.1-source.tar.gz**, **afterburner-0.9.1.fwsc** and **SHA256SUMS**
+from the [release page](https://github.com/kink80/afterburner-fm1/releases/tag/v0.9.1).
 In the download directory, verify the files, then extract the source. Put the firmware alongside the extracted README.
 On macOS or Linux with Python 3 installed, run the following in the download directory.
 
 ```sh
-grep -E '  afterburner-0\.9\.0(\.fwsc|-source\.tar\.gz)$' SHA256SUMS | shasum -a 256 -c -
-tar -xzf afterburner-0.9.0-source.tar.gz
-cd afterburner-fm1-0.9.0
-cp ../afterburner-0.9.0.fwsc .
+grep -E '  afterburner-0\.9\.1(\.fwsc|-source\.tar\.gz)$' SHA256SUMS | shasum -a 256 -c -
+tar -xzf afterburner-0.9.1-source.tar.gz
+cd afterburner-fm1-0.9.1
+cp ../afterburner-0.9.1.fwsc .
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install mido python-rtmidi
@@ -56,13 +56,13 @@ python tools/fm1_install.py --info
 ```
 
 On Windows use PowerShell with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
-Compare `Get-FileHash .\afterburner-0.9.0.fwsc` against SHA256SUMS.
+Compare `Get-FileHash .\afterburner-0.9.1.fwsc` against SHA256SUMS.
 
 After a successful checksum and identity check, start the interactive installer.
 Confirm the port and package. Leave USB connected until the reboot completes.
 
 ```sh
-python tools/fm1_install.py afterburner-0.9.0.fwsc
+python tools/fm1_install.py afterburner-0.9.1.fwsc
 python tools/fm1_install.py --info
 ```
 
@@ -74,7 +74,7 @@ recovery instructions. Do not bypass identity or loader checks.
 
 ## First hardware check
 
-> These instructions cover 0.9.0. Some illustrations show older screens. See the [previous panel guide](https://github.com/kink80/afterburner-fm1/blob/v0.8.0/docs/DEVICE.md) for 0.8.0.
+> These instructions cover 0.9.1. Some illustrations show older screens. See the [previous panel guide](https://github.com/kink80/afterburner-fm1/blob/v0.9.0/docs/DEVICE.md) for 0.9.0.
 
 Start with low monitoring volume. Press **ARP** once from HOME. Enter a few notes,
 turn SELECT while stopped to audition individual notes, then press PLAY. Change
@@ -118,7 +118,7 @@ MEMORY FULL** or **PROJECT TEXT FULL**, the previous pattern keeps playing.
 Try shortening another part first. Event density and nesting also have limits.
 
 You can load s16 projects. T5 and T6 start with empty patterns. Saving in
-s27 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
+s28 uses the same six-part format as s17. Firmware s16 cannot read it. Save to a different slot
 to keep the original. Legacy step grids are omitted from new saves.
 
 Use AFTERBURNER 0.2.0 or later to edit projects with weighted groups, STRUCT
@@ -414,15 +414,18 @@ shell on each bar. The progression itself uses no voices.
 | K1 | Change this chord's root relative to the key, up to 11 semitones either way |
 | K2 | Major, minor, diminished, sus2, sus4 or augmented |
 | K3 | No extension, 6, 7, major 7, 9, major 9 or add9 |
-| K4 | Hold the chord for 1–16 bars |
+| K4 | Hold the chord for 1–16 bars or 1–15 beats |
+| OCT+ / OCT− | Set the selected chord to one beat / one bar, then adjust with K4 |
 | REC / EDIT | Append a copy or delete the selected chord. Deleting the last one clears Harmony |
 | ALGO / SCL | Select the part / switch between chords and scales |
 | Hold SCL | K1 selects the part, K2 sets Follow, K3 shifts octave and K4 selects the voice mode |
 | SAVE | Hold to undo the last Harmony edit while still on this page. Tap to open project save |
 
-Turn a knob on + to add a chord. There are 16 slots. A short orange line
-marks a longer chord. The progression repeats from bar one of PLAY. Each
-new note uses the chord at its onset. Held notes keep their original pitch.
+Turn a knob on + to add a chord. There are 48 slots. A short orange line
+marks a longer chord. Beat lengths let chords change within a bar; a four-beat
+chord and a one-bar chord last the same time. The progression repeats after
+its total beat length, which need not be a whole number of bars. Each new note
+uses the chord at its onset. Held notes keep their original pitch.
 A longer pattern can cross several chords, and a short pattern can repeat
 over a longer progression. When stopped, SELECT previews the chosen chord
 on the selected melodic sound. A mono instrument auditions the root.
@@ -457,10 +460,11 @@ synth voices, and the scheduler accepts up to 16 notes per part per
 sixteenth of a bar. Reduce stacked voices or repeats if notes drop.
 
 Harmony is stored with the project, separately from the six pattern
-sources. A single-track export does not include it. Use s12 or later to
-load projects with scale overrides or grouped steps. Earlier Harmony projects open with AUTO scales. Projects without Harmony still use
-the previous format. This feature does not add the Strudel JavaScript
-functions `chord()` or `.voicing()` to the upload parser.
+sources. A single-track export does not include it. Progressions with beat
+durations or more than 16 chords need 0.9.1 or later; 0.9.0 cannot load their
+new pattern object. Earlier bar-only Harmony projects still load. This feature
+does not add the Strudel JavaScript functions `chord()` or `.voicing()` to the
+upload parser.
 
 ### Reading the display
 

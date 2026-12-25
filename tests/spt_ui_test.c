@@ -767,9 +767,9 @@ static int harmony_panel(void)
     bad += check("undo restores the prior key",harmony.tonic==4);
     for(int i=4; i<HM_CAP; i++) press(B_REC);
     press(B_REC);
-    bad += check("16 slots fit and the last chord remains editable",harmony.n==16 && hm_pos==15);
+    bad += check("48 slots fit and the last chord remains editable",harmony.n==48 && hm_pos==47);
     press(B_EDIT);
-    bad += check("remove last chord", harmony.n==15 && hm_pos==14);
+    bad += check("remove last chord", harmony.n==47 && hm_pos==46);
     turn(EN_PRESET,HM_STYLES-2);
     press(B_ARP);
     tap_key(7);
@@ -815,6 +815,41 @@ static int harmony_panel(void)
     bad += check("custom upload plays as written",hm_mode(0)==HM_ABS && spt_published(0,0)->ev[0].note==42);
     clear_all();
     harmony=(hm_song){0};
+    return bad;
+}
+
+static int harmony_midbar(void)
+{
+    int bad=0, ok=1;
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    press(B_SCL); turn(EN_PRESET,1);
+    press(B_OCTUP);
+    bad += check("Harmony OCT+ makes a one-beat chord",harmony.chord[0].bars==17);
+    turn(EN_K4,1);
+    bad += check("Harmony K4 extends beat duration",harmony.chord[0].bars==18);
+    press(B_OCTDN);
+    bad += check("Harmony OCT- returns to one bar",harmony.chord[0].bars==1);
+
+    home_with(NULL); stop_transport(); turn(EN_ALGO,-6);
+    press(B_ARP);
+    for (int i=0;i<4;i++) tap_key(7);
+    bad += check("four panel triggers occupy four beats",spt_active(0) && has(spt_source(0),"60 60 60 60"));
+    harmony=(hm_song){.n=4,.tonic=2,.style=0};
+    harmony.chord[0]=(hm_chord){.delta=0,.quality=HQ_MAJ,.bars=17};
+    harmony.chord[1]=(hm_chord){.delta=7,.quality=HQ_MAJ,.bars=17};
+    harmony.chord[2]=(hm_chord){.delta=0,.quality=HQ_MAJ,.ext=HX_7,.bars=17};
+    harmony.chord[3]=(hm_chord){.delta=5,.quality=HQ_MAJ,.bars=17};
+    harmony.link[0]=(hm_link){HM_FULL,0};
+    trk[0].p[P_VOICE]=V_POLY;
+    hm_changed();
+    const int roots[]={62,69,62,67}, counts[]={3,3,4,3};
+    for (int beat=0;beat<4;beat++) {
+        spt_fill(0,beat*4,spt_ep);
+        const spt_slot *s=spt_published(0,beat*4);
+        ok &= s->n==counts[beat] && s->ev[0].note==roots[beat];
+    }
+    bad += check("a FULL pattern trigger follows each mid-bar chord onset",ok);
+    clear_all(); harmony=(hm_song){0};
     return bad;
 }
 
@@ -2029,7 +2064,7 @@ static int weighted_source(void)
     press(B_SEQ); turn(EN_PRESET,1); turn(EN_K2,2);
     press(B_ARP); turn(EN_SELECT,-4); turn(EN_SELECT,1);
     bad+=check("audition locates the second bar after a weighted rest",
-        cp.cursor==1 && cp_work.row.cycles==2 && cp_source_bar(&cp_work.row)==1);
+        cp.cursor==1 && cp_work.row.cycles==2 && cp_source_beat(&cp_work.row)==4);
     hold(B_ARP); turn(EN_SELECT,1);
     bad+=check("SELECT no longer duplicates ALGO in Instruments",cp.page==CP_LIST && !song.sel);
     press(B_HOME);
@@ -2124,6 +2159,7 @@ int main(void)
     bad += more_effects();
     bad += stable_pattern_display();
     bad += harmony_panel();
+    bad += harmony_midbar();
     bad += scales_panel();
     bad += grouped_notes();
     bad += home_controls();

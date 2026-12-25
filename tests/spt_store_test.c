@@ -397,13 +397,34 @@ static void harmony_save_test(void)
     CHECK(!memcmp(&saved,&harmony,sizeof saved), "key, style and links restored without notes");
     char src[SPT_CODE_MAX+1];
     for(int t=0;t<4;t++) CHECK(!load(t,padded(src,"note(60)",2000)), "full length source");
-    CHECK(spt_pack_len()==SPT_STORE_MAX && project_save(2)==0, "progression fits with 8000 bytes of code");
+    CHECK(spt_pack_len()==SPT_STORE_MAX-1u && project_save(2)==0, "legacy progression fits with 8000 bytes of code");
     project_load(0);
     project_load(2);
     CHECK(!memcmp(&saved,&harmony,sizeof saved) && spt_len[3]==2000, "restore maximum size project");
     saved.chord[0].bars=0;
     CHECK(!hm_valid(&saved), "refuse zero duration");
     harmony=(hm_song){0};
+    reset();
+}
+
+static void harmony_beats_save_test(void)
+{
+    reset();
+    harmony=(hm_song){.n=37,.tonic=2,.style=0};
+    for (int i=0;i<37;i++) {
+        harmony.chord[i]=(hm_chord){.delta=(int8_t)(i%3),.quality=HQ_MAJ,
+                                    .ext=i%4==0 ? HX_7 : HX_NONE,.bars=i%3==0 ? 18 : 17};
+    }
+    harmony.link[0]=(hm_link){HM_FULL,0};
+    CHECK(hm_valid(&harmony) && spt_hm_ver()==SPT_STORE_BEATS && hm_beat_units(&harmony),
+          "extended beat progression is valid");
+    CHECK(hm_at_beat(0)==0 && hm_at_beat(1)==0 && hm_at_beat(2)==1 && hm_at_beat(hm_beats())==0,
+          "beat durations change and loop at their boundaries");
+    hm_song saved=harmony;
+    CHECK(!project_save(0),"save extended beat progression");
+    project_load(0);
+    CHECK(!memcmp(&saved,&harmony,sizeof saved) && spt_hm_ver()==SPT_STORE_BEATS,
+          "extended beat progression restores");
     reset();
 }
 
@@ -870,6 +891,7 @@ static void drop_test(void)
     CHECK(steps >= 4u && !older, "a power cut anywhere in that erase: never the older code");
 }
 
+#ifndef SPT_STORE_NO_MAIN
 int main(void)
 {
     host_tracks_init();
@@ -960,6 +982,7 @@ int main(void)
     binding_test();
     binding_backup_test();
     drop_test();
+    harmony_beats_save_test();
     if (fails) {
         printf("spt_store_test: %d failed\n", fails);
         return 1;
@@ -968,3 +991,4 @@ int main(void)
            "autosave, CLEAN INIT, a song, backup LIST / GET / PUT: ok\n");
     return 0;
 }
+#endif

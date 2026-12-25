@@ -353,10 +353,10 @@ static void cp_notes(cp_row *r, int drum, uint32_t keys, int sel, int preset, co
 
 /* Audition against the chord at this step's source onset. Each split
  * subdivides just its parent's share. Other group modes share an onset. */
-static int cp_source_bar(const cp_row *r)
+static int cp_source_beat(const cp_row *r)
 {
     int bars=cp_cycles(r);
-    if (bars==1 || cp.cursor>=r->len) return 0;
+    if (cp.cursor>=r->len) return 0;
     const cp_cell *cells=cp_work.cells;
     int len=r->len,at=cp.cursor;
     uint64_t start=0,width=bars,den=1;
@@ -377,7 +377,7 @@ static int cp_source_bar(const cp_row *r)
         len=g->len;
         if (g->mode!=CG_SPLIT) { cells+=at; at=0; len=1; }
     }
-    return start/den;
+    return (int)(4u*(start/den) + 4u*(start%den)/den);
 }
 static void cp_rhythm(cp_row *r, const int *k)
 {
@@ -816,7 +816,8 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
         kb_lock=1;
         if (sel || preset || pressed || notes) cp.touch=0;
         for (i=0;i<4;i++) if (k[i]) { cp.touch=i+1; cp.touch_at=fm1_ms; }
-        hm_input(sel,preset,k,notes,CP_PRESS(B_EDIT),CP_PRESS(B_REC),save==BT_HOLD);
+        hm_input(sel,preset,k,notes,CP_PRESS(B_EDIT),CP_PRESS(B_REC),save==BT_HOLD,
+                 !!CP_PRESS(B_OCTUP)-!!CP_PRESS(B_OCTDN));
         return 1;
     }
     if (cp.page == CP_LIST) {
@@ -1123,8 +1124,8 @@ static int cp_input(uint32_t pressed, uint32_t notes, uint32_t now)
             uint8_t note = c ? (preset && c->alt ? c->alt : c->note) : 0;
             cp.preview_cell = cp.cursor + 1;
             if (mode && note && !cp_muted(song.sel,cp.lane)) {
-                int bar=cp_source_bar(r);
-                hm_audition(hm_at(bar),mode,note-61);
+                int beat=cp_source_beat(r);
+                hm_audition(hm_at_beat((uint32_t)beat),mode,note-61);
             } else preview_req = note && !cp_muted(song.sel, cp.lane) ? (song.sel << 8) | note : 0;
         }
     }

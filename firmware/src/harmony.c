@@ -2,7 +2,9 @@
  * One progression per project. Resolve source degrees while filling the
  * scheduler, never in the audio interrupt. Stored roots are signed offsets
  * from the tonic, keeping the bass contour intact across transpositions. */
-#define HM_CAP 16
+#define HM_CAP 48
+#define HM_OLD_CAP 16
+#define HM_BEAT_FIRST 17u          /* 17..31 encode 1..15 beats; 1..16 still mean bars */
 enum { HM_ABS, HM_ROOT, HM_SCALE, HM_TONES, HM_FULL, HM_SHELL };
 enum { HQ_MAJ, HQ_MIN, HQ_DIM, HQ_SUS2, HQ_SUS4, HQ_AUG, HQ_COUNT };
 enum { HX_NONE, HX_6, HX_7, HX_M7, HX_9, HX_M9, HX_ADD9, HX_COUNT };
@@ -31,7 +33,15 @@ typedef struct {
     hm_chord chord[HM_CAP];
     hm_link link[NTRK];
 } hm_song;
-_Static_assert(sizeof(hm_song)==63, "portable harmony trailer");
+/* Version 4 of the pattern store had 16 bar-length chords. Keep its exact
+ * layout so old project slots and backups can be loaded and, when possible,
+ * saved again without taking more flash space. */
+typedef struct {
+    uint8_t n, tonic, style;
+    hm_chord chord[HM_OLD_CAP];
+    hm_link link[NTRK];
+} hm_song_v4;
+_Static_assert(sizeof(hm_song_v4)==63 && sizeof(hm_song)==159, "portable harmony trailers");
 static hm_song harmony;
 static int drum_track(const track_t *t);
 
@@ -60,7 +70,7 @@ static int hm_valid(const hm_song *h)
     for (int i=0; i<h->n; i++) {
         const hm_chord *c = &h->chord[i];
         if (c->delta < -11 || c->delta > 11 || c->quality >= HQ_COUNT ||
-            c->ext >= HX_COUNT || hm_scale(c)>HM_SCALES || !c->bars || c->bars > 16) return 0;
+            c->ext >= HX_COUNT || hm_scale(c)>HM_SCALES || !c->bars || c->bars > 31) return 0;
     }
     for (int t=0; t<NTRK; t++)
         if (h->link[t].mode > HM_SHELL || h->link[t].oct < -2 || h->link[t].oct > 2) return 0;
@@ -73,21 +83,48 @@ static void hm_preset(int style)
     memcpy(harmony.chord,hm_styles[style].chord,sizeof hm_styles[style].chord);
     memset(harmony.chord+4,0,(HM_CAP-4)*sizeof(hm_chord));
 }
-static int hm_bars(void)
+static int hm_beat_length(const hm_chord *c)
+{
+    return c->bars < HM_BEAT_FIRST ? 4*c->bars : c->bars-16;
+}
+static int hm_beat_units(const hm_song *h)
+{
+    for (int i=0;i<h->n;i++) if (h->chord[i].bars>=HM_BEAT_FIRST) return 1;
+    return 0;
+}
+static int hm_legacy(const hm_song *h)
+{
+    return h->n<=HM_OLD_CAP && !hm_beat_units(h);
+}
+static int hm_beats(void)
 {
     int n = 0;
-    for (int i=0; i<harmony.n; i++) n += harmony.chord[i].bars;
+    for (int i=0; i<harmony.n; i++) n += hm_beat_length(&harmony.chord[i]);
     return n;
 }
-static int hm_at(uint32_t bar)
+static int hm_bars(void)
+{
+    return hm_beats()/4;
+}
+static int hm_at_beat(uint64_t beat)
 {
     if (!harmony.n) return 0;
-    bar %= hm_bars();
+    beat %= (uint32_t)hm_beats();
     for (int i=0; i<harmony.n; i++) {
-        if (bar < harmony.chord[i].bars) return i;
-        bar -= harmony.chord[i].bars;
+        int length=hm_beat_length(&harmony.chord[i]);
+        if (beat < (uint32_t)length) return i;
+        beat -= (uint32_t)length;
     }
     return 0;
+}
+static int hm_at(uint32_t bar) { return hm_at_beat((uint64_t)bar*4u); }
+/* An event can begin in any sixteenth of a bar, including at a beat boundary
+ * within a query window. Use its onset, not the window's bar, for the chord. */
+static int hm_at_time(int64_t num, int64_t den)
+{
+    if (num<=0 || den<=0) return hm_at_beat(0);
+    uint64_t bar=(uint64_t)(num/den), rem=(uint64_t)(num%den);
+    return hm_at_beat(bar*4u + (rem*4u)/(uint64_t)den);
 }
 static int hm_mode(int t)
 {
