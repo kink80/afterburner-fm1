@@ -1,6 +1,6 @@
 # AFTERBURNER pattern engine
 
-**Hardware profile** — AFTERBURNER 0.9.0 reports `AFTERBURNER v0.9.0-s27`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
+**Hardware profile** — AFTERBURNER 0.9.1 reports `AFTERBURNER v0.9.1-s28`, uses product `FM-1_681019` and provides six parts. The older host baseline, INFO examples, limits and protocol history below describe the development branch. Use [the device guide](DEVICE.md) for this release.
 
 This fork adds Strudel-notation pattern tracks to Felucca 1.6.1 (branch `strudel`,
 from a53ecf4). The editor protocol for pattern code is in "Editor protocol" below.
@@ -374,10 +374,12 @@ An edit that would exceed either budget returns "PATTERN MEMORY FULL" or
 "PROJECT TEXT FULL" without overwriting the playing pattern.
 
 **What is kept.** The FUNB project stores six instruments and omits the old step grids.
-Pattern versions 3 and 4 have a 96-byte header. An optional 32-byte slider block
+Pattern versions 3–5 have a 96-byte header. An optional 32-byte slider block
 for T5 and T6 shares the 8,000-byte source budget. Each track stores up to
-2,000 bytes of code. Version 4 also includes 63 bytes of harmony. The complete
-payload fits in 8,159 bytes. The loader also accepts four-part FUNA projects
+2,000 bytes of code. Version 4 includes 63 bytes of bar-only Harmony (up to 16 chords).
+Version 5 includes 159 bytes of Harmony (up to 48 chords, with beat durations).
+Both fit the 8,160-byte long-object payload: with version 5, source text and
+the optional slider block must total at most 7,905 bytes. The loader also accepts four-part FUNA projects
 and pattern versions 1 and 2, with their 88-byte header and optional 59 bytes of harmony.
 Earlier firmware cannot read new saves.
 

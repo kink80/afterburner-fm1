@@ -143,6 +143,7 @@ static sp_part spt_spare;                /* a load compiles here and is copied o
                                           * old pattern plays until then and through a typo (sp.h) */
 #endif
 #define SPT_SOURCE_TOTAL 8000u
+#define SPT_STORE_PAY_MAX 8160u       /* storage.c's two-sector long payload */
 static char spt_text[SPT_SOURCE_TOTAL+NTRK] __attribute__((section(".pool")));
 static volatile uint16_t spt_len[NTRK];  /* published lengths, read by audio */
 
@@ -690,9 +691,9 @@ static void spt_fill(uint32_t t, uint32_t w, uint16_t ep)
     if (n < 0)
         spt_say(t, err.msg);
     int mode = hm_mode(t);
-    const hm_chord *ch = mode ? &harmony.chord[hm_at((uint32_t)cw)] : 0;
     for (i = 0; i < n; i++) {
         const sp_event *e = &ev[i];
+        const hm_chord *ch = mode ? &harmony.chord[hm_at_time(e->begin.num,e->begin.den)] : 0;
         int64_t bn = e->begin.num - cw * e->begin.den, ec = e->end.num / e->end.den;
         spt_ev x;
         if (e->begin.den > 0xFFFFFFFF || e->end.den > 0xFFFFFFFF || ec > 0xFFFFFFFF) {
@@ -869,7 +870,8 @@ static int spt_source_fits(uint32_t t, uint32_t len, uint32_t sliders)
         if (i!=t) len+=spt_len[i];
         if (i>=4 && (i==t ? sliders : spt_part[i].slider_count)) extra=32;
     }
-    return len+extra<=SPT_SOURCE_TOTAL;
+    uint32_t hm=harmony.n ? (hm_legacy(&harmony) ? sizeof(hm_song_v4) : sizeof(hm_song)) : 0u;
+    return len+extra<=SPT_SOURCE_TOTAL && 96u+len+extra+hm<=SPT_STORE_PAY_MAX;
 }
 static void spt_clear(uint32_t t)
 {
@@ -1068,6 +1070,7 @@ static int spt_up_data(uint32_t t, uint32_t off, const uint8_t *b, uint32_t n, s
  * sectors. T5/6 slider values follow the head only when needed. */
 #define SPT_STORE_VER 3u
 #define SPT_STORE_HARMONY 4u
+#define SPT_STORE_BEATS 5u
 typedef struct { uint32_t crc,len; } spt_bind_t;
 typedef struct {
     uint8_t ver,rsv[3],nsl[4];
@@ -1083,10 +1086,17 @@ typedef struct {
 } spt_store_t;
 typedef int32_t spt_more_t[2][SP_MAX_SLIDERS];
 _Static_assert(sizeof(spt_legacy_t)==88 && sizeof(spt_store_t)==96 && sizeof(spt_more_t)==32,"pattern store head layout");
-#define SPT_STORE_MAX ((uint32_t)sizeof(spt_store_t) + SPT_SOURCE_TOTAL + sizeof(hm_song))
+#define SPT_STORE_MAX SPT_STORE_PAY_MAX
 static uint32_t spt_extra(const spt_store_t *h) { return h->nsl[4] || h->nsl[5] ? sizeof(spt_more_t) : 0; }
 static uint32_t spt_head_size(uint32_t ver) { return ver<=2 ? sizeof(spt_legacy_t) : sizeof(spt_store_t); }
-static uint32_t spt_hm_size(uint32_t ver) { return ver==2 ? 59u : ver==SPT_STORE_HARMONY ? sizeof(hm_song) : 0; }
+static uint32_t spt_hm_size(uint32_t ver)
+{
+    return ver==2 ? 59u : ver==SPT_STORE_HARMONY ? sizeof(hm_song_v4) : ver==SPT_STORE_BEATS ? sizeof(hm_song) : 0u;
+}
+static uint32_t spt_hm_ver(void)
+{
+    return !harmony.n ? SPT_STORE_VER : hm_legacy(&harmony) ? SPT_STORE_HARMONY : SPT_STORE_BEATS;
+}
 
 static uint32_t spt_pack_len(void)       /* the bytes of what is playing now (0: no pattern track, nothing to pack) */
 {
@@ -1094,7 +1104,7 @@ static uint32_t spt_pack_len(void)       /* the bytes of what is playing now (0:
     for (t = 0; t < NTRK; t++)
         n += spt_len[t];
     if (spt_part[4].slider_count || spt_part[5].slider_count) n+=sizeof(spt_more_t);
-    if (harmony.n) n += sizeof(harmony);
+    if (harmony.n) n += spt_hm_size(spt_hm_ver());
     return n ? (uint32_t)sizeof(spt_store_t) + n : 0u;
 }
 
@@ -1104,7 +1114,7 @@ static void spt_pack_head(spt_store_t *h, spt_more_t more, spt_bind_t b, int non
     uint32_t t, k;
     sp_slider s;
     memset(h, 0, sizeof *h);
-    h->ver = !none && harmony.n ? SPT_STORE_HARMONY : SPT_STORE_VER;
+    h->ver = none ? SPT_STORE_VER : spt_hm_ver();
     h->bind = b;
     for (t = 0; !none && t < NTRK; t++) {
         h->len[t] = spt_len[t];
@@ -1139,7 +1149,16 @@ static void spt_pack_read(uint32_t off, uint8_t *dst, uint32_t n, spt_bind_t b, 
             n--;
         }
     }
-    while (n && h.ver==SPT_STORE_HARMONY && off>=at && off-at<sizeof(harmony)) {
+    if (h.ver==SPT_STORE_HARMONY) {
+        hm_song_v4 old={0};
+        old.n=harmony.n; old.tonic=harmony.tonic; old.style=harmony.style;
+        memcpy(old.chord,harmony.chord,sizeof old.chord);
+        memcpy(old.link,harmony.link,sizeof old.link);
+        while (n && off>=at && off-at<sizeof old) {
+            *dst++=((const uint8_t *)&old)[off++ - at];
+            n--;
+        }
+    } else while (n && h.ver==SPT_STORE_BEATS && off>=at && off-at<sizeof(harmony)) {
         *dst++=((const uint8_t *)&harmony)[off++ - at];
         n--;
     }
@@ -1152,7 +1171,7 @@ static void spt_pack_read(uint32_t off, uint8_t *dst, uint32_t n, spt_bind_t b, 
 static int spt_store_ok(const spt_store_t *h, uint32_t len)
 {
     uint32_t t,n=spt_head_size(h->ver)+spt_extra(h)+spt_hm_size(h->ver);
-    if (!h->ver || h->ver>SPT_STORE_HARMONY || len>SPT_STORE_MAX) return 0;
+    if (!h->ver || h->ver>SPT_STORE_BEATS || len>SPT_STORE_MAX) return 0;
     for (t = 0; t < NTRK; t++) {
         if (h->len[t] > SPT_CODE_MAX || h->nsl[t] > SP_MAX_SLIDERS)
             return 0;

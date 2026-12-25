@@ -50,7 +50,7 @@ static void hm_link_edit(int delta, int oct)
     if (link->mode>=HM_FULL && TSEL->p[P_VOICE]!=V_POLY) cp_notice("SET VOICE TO POLY");
     hm_changed();
 }
-static void hm_input(int sel,int preset,int *k,uint32_t keys,int del,int add,int undo)
+static void hm_input(int sel,int preset,int *k,uint32_t keys,int del,int add,int undo,int unit)
 {
     int n=harmony.n;
     hm_pos=clamp(hm_pos+sel,0,n==HM_CAP ? n-1 : n);
@@ -63,6 +63,22 @@ static void hm_input(int sel,int preset,int *k,uint32_t keys,int del,int add,int
         cp_notice("UNDO HARMONY");
         return;
     }
+    if (unit) {
+        if (hm_pos>=harmony.n) { cp_notice("SELECT A CHORD"); return; }
+        hm_undo=harmony;
+        hm_can_undo=1;
+        harmony.chord[hm_pos].bars=unit>0 ? HM_BEAT_FIRST : 1u;
+        harmony.style=0;
+        if (spt_pack_len()>SPT_STORE_MAX) {
+            harmony=hm_undo;
+            hm_can_undo=0;
+            cp_notice("PROJECT TEXT FULL");
+            return;
+        }
+        hm_changed();
+        hm_audition(hm_pos,HM_FULL,0);
+        return;
+    }
     if (!preset && !keys && !del && !add && !k[0] && !k[1] && !k[2] && !k[3]) {
         if (sel) hm_audition(hm_pos,HM_FULL,0);
         return;
@@ -71,7 +87,7 @@ static void hm_input(int sel,int preset,int *k,uint32_t keys,int del,int add,int
         hm_link_edit(0,k[2]);
         return;
     }
-    if (add && n==HM_CAP) { cp_notice("16 CHORDS MAX"); return; }
+    if (add && n==HM_CAP) { cp_notice("48 CHORDS MAX"); return; }
     if (del && hm_pos>=n) return;
     hm_undo=harmony;
     hm_can_undo=1;
@@ -115,7 +131,14 @@ static void hm_input(int sel,int preset,int *k,uint32_t keys,int del,int add,int
             c->quality=clamp(c->quality+k[1],0,HQ_COUNT-1);
             c->ext=clamp(c->ext+k[2],0,HX_COUNT-1);
         }
-        c->bars=clamp(c->bars+k[3],1,16);
+        c->bars=clamp(c->bars+k[3],c->bars>=HM_BEAT_FIRST ? HM_BEAT_FIRST : 1,
+                      c->bars>=HM_BEAT_FIRST ? 31 : 16);
+    }
+    if (spt_pack_len()>SPT_STORE_MAX) {
+        harmony=hm_undo;
+        hm_can_undo=0;
+        cp_notice("PROJECT TEXT FULL");
+        return;
     }
     hm_changed();
     hm_audition(hm_pos,HM_FULL,0);

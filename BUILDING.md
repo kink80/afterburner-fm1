@@ -18,8 +18,9 @@ cd afterburner-fm1
 The five MIT-licensed [Felucca engines](https://github.com/hugelton/Felucca-Engines)
 are included at c46e008 with local changes to the Analog engine.
 The package includes the application and the update loader. The build retains
-upstream intermediate filenames. The public release renames `build/felucca.fwsc`
-to `afterburner-0.9.0.fwsc` without changing its contents.
+upstream intermediate filenames. The public release renames
+`build/release-0.9.1/felucca-0.9.1.fwsc` to `afterburner-0.9.1.fwsc`
+without changing its contents.
 
 ## Prerequisites (macOS)
 
